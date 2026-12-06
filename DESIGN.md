@@ -146,7 +146,7 @@ components:
 
 **Creative North Star: "Mulda ja matkakaart"**
 
-hüüfil on kaks pinda ja üks bränd, mõlemad päevavalges. Avaleht on läbilõige männimetsa liivamullast (leedemuld): õhk ja sammal, tume kõdu, hele leetunud liiv, all roosteline kiht. Liivas on hüüfi logo ja nõrk niitide võrk (hüüf = seeneniit). Ainus liikumine: sambla pinnale tõusevad väikesed kuldsed kukeseened, igaüks oma niidi otsas – nii palju, kui tänane prognoos Eestis seeneaega näitab; hooaja välel seeni pole, aga liivas kasvavad niidid alt üles kõdu alla. Kaart on matkarakendus: alati hele, läbipaistmatud valged paneelid õhukese serva ja pehme varjuga. Neid seob kukeseenekuld, Figtree ja logo.
+hüüfil on kaks pinda ja üks bränd, mõlemad päevavalges. Avaleht on läbilõige männimetsa liivamullast (leedemuld): õhk ja sammal, tume kõdu, hele leetunud liiv, all roosteline kiht. Liivas on hüüfi logo ja nõrk niitide võrk (hüüf = seeneniit). Ainus liikumine: sambla pinnale tõusevad väikesed kuldsed kukeseened, igaüks oma niidi otsas – illustratsioon, igal päeval sama. Kaart on matkarakendus: alati hele, läbipaistmatud valged paneelid õhukese serva ja pehme varjuga. Neid seob kukeseenekuld, Figtree ja logo.
 
 Avalehel on üks hetk ja vähe elemente: lugu (u 6,5 s), siis logo, üks lause, nupp ja tänane lause. Kaart on tihe tööriist: 13–14 px kiri, paneelid servades. Avaleht ei kasuta klassivärve ega täppidest Eesti kaarti.
 
@@ -206,12 +206,12 @@ Päevavalge, looduslik palett: kuld ja mets bränd, kolm soojenevat klassivärvi
 
 ## Layout
 
-Avaleht ("Täna maa peal", 5.12.2026): täisekraan ilma kerimiseta, kaks canvast (maapind, võrk ja logo; tõusvad seened). Kihid: õhk 0–20 % (telefonis 24 %), kõdu kuni 31 % (33 %), leetunud liiv kuni 90 %, roosteline kiht alla. Seened sambla real, logo keskel 50 % kõrgusel (laius kuni 44 % ekraanist, max 620 px; telefonis 80 %), ütlus ja nupp logo all keskel (kuni 620 px), andmenumbrid õhus ühel real (telefonis 3 veergu), muud teksti ega linke pole (6.12.2026).
+Avaleht ("Täna maa peal", 5.12.2026): täisekraan ilma kerimiseta, kaks canvast (maapind, võrk ja logo; tõusvad seened). Kihid: õhk 0–20 % (telefonis 24 %), kõdu kuni 31 % (33 %), leetunud liiv kuni 90 %, roosteline kiht alla. Seened sambla real, logo keskel 50 % kõrgusel (laius kuni 44 % ekraanist, max 620 px; telefonis 80 %), ütlus ja nupp logo all keskel (kuni 620 px), andmenumbrid õhus ühel real (telefonis üks reas, numbrid paremale joondatud), muud teksti ega linke pole (6.12.2026).
 
 Kaart: täisekraanikaart, paneelid hõljuvad servades (14 px vahe, telefonis 10 px): logo üleval vasakul, ümarad nurganupud paremal, ajatelg all keskel (kuni 720 px), selgituse sahtel paremal (380 px), telefonis alt 80 % kõrgusega. Alla 760 px päevarida keritav, lülitite sildid peidetud.
 
 ### Named Rules
-**Liikumine on andmed.** Seente arv tuleb tänasest prognoosist (√(hektarid / hooaja tipp) × 16, telefonis kuni ekraani laius / 34); kui seeneaega pole, kasvavad ainult niidid (6+ tk, logo ümbrus enamasti vaba, 1,4 s igaüks). Nupp on kohe nähtav. Logo all vahelduvad lõputult 14 korilaste ütlust (sõnad pöörduvad ükshaaval); millest kaart tehtud on, ütleb eraldi andmenumbrite rida õhus.
+**Seened on illustratsioon.** Kõigepealt sajab 2,4 s tagasihoidlikku vihma (õhukesed hallikassinised kaldjooned, ainult õhus), vihma lõpus tõuseb 4 seent (telefonis 3); prognoos seda ei muuda. Nupp on kohe nähtav. Logo all vahelduvad lõputult 14 korilaste ütlust (sõnad pöörduvad ükshaaval); millest kaart tehtud on, ütleb eraldi andmenumbrite rida õhus.
 
 ## Elevation & Depth
 

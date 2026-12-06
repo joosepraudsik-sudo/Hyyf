@@ -1,8 +1,7 @@
-// hüüf landing page, "Täna maa peal" (5.12.2026). A soil profile of a sandy pine forest with the hüüf logo in
-// the bleached sand and a faint web of threads (hyphae). The only motion: small chanterelles rise on the moss
-// line, each on its own thread, as many as today's forecast has mushroom time in Estonian forests (none out of
-// season). The headline is today's state from the same numbers. Under 3 s; reduced motion shows the end.
-// ?paev=YYYY-MM-DD shows another day of the season; ?kaader=SECONDS freezes a frame; window.HYYF_AVALEHT.time().
+// hüüf landing page (5.12.2026). A soil profile of a sandy pine forest with the hüüf logo in the bleached sand
+// and a faint web of threads (hyphae). Motion: small chanterelles rise on the moss line, each on its own thread
+// (an illustration, the same every day; 6.12.2026 the user: the count does not follow the forecast). Under 3 s;
+// reduced motion shows the end. ?kaader=SECONDS freezes a frame; window.HYYF_AVALEHT.time().
 "use strict";
 (() => {
   const KULD = "#C2850E", TINT = "#241d16";
@@ -13,35 +12,12 @@
     "M44.81 24.41Q42.79 24.41 41.33 23.59Q39.87 22.77 39.09 21.02Q38.3 19.27 38.3 16.53V6.86H42.14V15.63Q42.14 17.66 42.62 18.79Q43.1 19.92 43.94 20.37Q44.78 20.81 45.87 20.81Q47.83 20.85 48.89 19.54Q49.95 18.24 49.95 15.81V6.86H53.76V24H50.16L49.99 21.57Q49.17 22.94 47.85 23.67Q46.53 24.41 44.81 24.41ZM50.54 3.29Q49.71 3.29 49.1 2.67Q48.48 2.06 48.48 1.23Q48.48 0.38 49.1 -0.24Q49.71 -0.86 50.54 -0.86Q51.39 -0.86 52.01 -0.24Q52.63 0.38 52.63 1.23Q52.63 2.06 52.01 2.67Q51.39 3.29 50.54 3.29ZM41.83 3.29Q41.01 3.29 40.39 2.67Q39.77 2.06 39.77 1.23Q39.77 0.34 40.39 -0.26Q41.01 -0.86 41.83 -0.86Q42.69 -0.86 43.3 -0.26Q43.92 0.34 43.92 1.23Q43.92 2.06 43.3 2.67Q42.69 3.29 41.83 3.29Z",
     "M59.73 24V10.01H56.78V6.86H59.73V5.04Q59.73 2.33 61.08 0.87Q62.43 -0.58 65.18 -0.58Q66.07 -0.58 67.08 -0.29Q68.09 0 69.02 0.48L67.61 3.33Q66.96 3.02 66.46 2.88Q65.97 2.74 65.59 2.74Q64.56 2.74 64.06 3.41Q63.57 4.08 63.57 5.59V6.86H68.06V10.01H63.57V24Z",
   ];
-  const MIN_HA = 50, MAX_SEENI = 16;
-  // a page that flips through sayings first sets HYYF_VIIVITUS (s) and writes the headline itself
+  const SEENI = 4;           // mushrooms on a wide screen, 3 on a phone (user 6.12.2026: three or four at most)
+  const VIHM = 2.4;          // a short light rain first, s; the mushrooms come up as it ends
   const VIIVITUS = window.HYYF_VIIVITUS || 0;
   const params = new URLSearchParams(location.search);
   const KAADER = params.has("kaader") ? parseFloat(params.get("kaader")) : null;
   const vaikne = matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  const KUUD = ["jaanuar", "veebruar", "märts", "aprill", "mai", "juuni", "juuli", "august", "september", "oktoober", "november", "detsember"];
-  const PAEVAD = ["pühapäev", "esmaspäev", "teisipäev", "kolmapäev", "neljapäev", "reede", "laupäev"];
-  const kp = (d) => `${d.getDate()}. ${KUUD[d.getMonth()]}`;
-  const ha = (n) => Math.round(n).toLocaleString("et-EE");
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
-  // today's state: the headline and how many mushrooms rise
-  async function tana() {
-    const r = await fetch("andmed/eesti/avaleht.json.gz");
-    if (!r.ok) throw new Error(r.status);
-    const m = JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text());
-    const D = m.kuupaevad, sum = (d) => m.ha[d].reduce((a, b) => a + b, 0);
-    const tipp = Math.max(...D.map((_, i) => sum(i)));
-    const t = params.get("paev") || iso(new Date());
-    let d = D.indexOf(t);
-    if (d < 0 && t > D[D.length - 1]) return { lause: "Kukeseente hooaeg on läbi.", seeni: 0 };
-    if (d < 0) d = 0;
-    const s = D.slice(d, d + 11).map((_, j) => sum(d + j)), esimene = s.findIndex((x) => x >= MIN_HA);
-    if (s[0] >= MIN_HA) return { lause: `Täna on kukeseeneaeg ${ha(s[0])} hektaril Eesti metsas.`, seeni: Math.max(1, Math.round(MAX_SEENI * Math.sqrt(s[0] / tipp))) };
-    if (esimene > 0) { const p = new Date(D[d + esimene] + "T12:00"); return { lause: `Kukeseened tulevad ${PAEVAD[p.getDay()]}l, ${kp(p)}.`, seeni: 0 }; }
-    return { lause: "Kukeseeni praegu ei ole.", seeni: 0 };
-  }
 
   function rnd(seed) {
     let a = seed >>> 0;
@@ -117,39 +93,38 @@
   }
 
   // ---------- the moving part: mushrooms on the moss line, each on its thread ----------
-  // out of season the mycelium still lives: threads grow up through the sand and stop under the litter
-  function talv() {
-    const r = rnd(1211), n = Math.max(6, Math.round(W / 70));
-    for (let i = 0, j = 0; i < n * 3 && j < n; i++) {
-      const x = r() * W;
-      if (Math.abs(x - W / 2) < L.S * 1.7 && r() < .85) continue;
-      seened.push({ talv: true, niit: niit(r, x, K.e + 2, 22 + r() * 26), algus: 0 });
-    }
-    seened.sort((a, b) => a.niit[0][0] - b.niit[0][0]).forEach((s, i) => (s.algus = VIIVITUS + .2 + i * .1));
-  }
-  let seeni = 0;
-  function seemned(n) {
-    seeni = n;
-    const r = rnd(2026 + n);
-    seened = []; n = Math.min(n, Math.floor(W / 34));
-    if (!n) return talv();
-    const vahe = W / (n + 1);
+  let tilgad = [];
+  function seemned() {
+    const r = rnd(2040);
+    seened = []; const n = kitsas ? SEENI - 1 : SEENI;
+    const vahe = W / (n + 1), jarg = [2, 0, 3, 1];                  // they do not come up left to right
     for (let i = 0; i < n; i++) {
-      const x = vahe * (i + .5 + r()), s = (kitsas ? 24 : 36) * (.7 + r() * .6) / 64, kald = (r() - .5) * .2;
-      seened.push({ x, s, kald, niit: niit(r, x, K.maa + 4, 14 + r() * 16), algus: VIIVITUS + .35 + i * .11 + r() * .08 });
+      const x = vahe * (i + 1) + (r() - .5) * vahe * .5, s = (kitsas ? 28 : 40) * (.8 + r() * .35) / 64, kald = (r() - .5) * .18;
+      seened.push({ x, s, kald, niit: niit(r, x, K.maa + 4, 14 + r() * 16), algus: VIIVITUS + VIHM * .55 + jarg[i % 4] * .3 + r() * .1 });
     }
+    // rain: thin, sparse, slightly slanted streaks in the air that end on the moss
+    const rv = rnd(77); tilgad = [];
+    const m = Math.round(W / (kitsas ? 4 : 5));
+    for (let i = 0; i < m; i++) tilgad.push({ x: rv() * (W + 60) - 30, algus: VIIVITUS + rv() * VIHM, v: 520 + rv() * 200, l: 14 + rv() * 10 });
+  }
+  function vihm(t) {
+    oc.save(); oc.lineWidth = 1; oc.strokeStyle = "rgba(96,118,128,.36)"; oc.lineCap = "round";
+    oc.beginPath();
+    for (const d of tilgad) {
+      const y = -20 + (t - d.algus) * d.v;
+      if (t < d.algus || y - d.l > K.maa) continue;
+      const y1 = Math.min(y, K.maa), y0 = Math.max(-20, y - d.l);
+      if (y1 <= y0) continue;
+      const dx = .12;                                               // a little wind
+      oc.moveTo(d.x + y0 * dx, y0); oc.lineTo(d.x + y1 * dx, y1);
+    }
+    oc.stroke(); oc.restore();
   }
   function kaader(t) {
     oc.clearRect(0, 0, W, H);
+    vihm(t);
     oc.lineWidth = .9; oc.strokeStyle = "rgba(196,176,140,.55)"; oc.lineJoin = "round";
     for (const s of seened) {
-      if (s.talv) {                                                // only the thread, a little stronger than the still web
-        const u = clamp((t - s.algus) / 1.4);
-        if (u <= 0) continue;
-        oc.save(); oc.lineWidth = 1; oc.strokeStyle = "rgba(120,98,72,.5)";
-        const p = [...s.niit].reverse(); joon(oc, p, Math.max(2, Math.ceil(o3(u) * p.length))); oc.restore();
-        continue;
-      }
       const u = clamp((t - s.algus) / .7);                         // the thread grows up from the sand to the surface
       if (u <= 0) continue;
       const p = [...s.niit].reverse(), k = Math.max(2, Math.ceil(o3(u) * p.length));
@@ -159,7 +134,7 @@
       oc.save(); oc.translate(s.x, K.maa + 5); oc.rotate(s.kald); oc.scale(s.s, s.s * oBack(v)); oc.translate(-32, -60);
       oc.fillStyle = KULD; oc.fill(MARK_P, "evenodd"); oc.restore();
     }
-    return seened.every((s) => t > s.algus + (s.talv ? 1.4 : 1.05));
+    return seened.every((s) => t > s.algus + 1.05) && tilgad.every((d) => t > d.algus + (K.maa + 40) / d.v);
   }
 
   // ---------- running ----------
@@ -170,17 +145,12 @@
   }
   window.HYYF_AVALEHT = { time: () => aeg, progress: () => (kaib ? .5 : 1) };
   function joonista(alates) {
-    suurus(); maapind();
+    maapind();
     if (vaikne || alates === "lopp") { kaader(99); return; }
     if (KAADER !== null) { aeg = KAADER; kaader(KAADER); return; }
     t0 = performance.now(); kaib = true; requestAnimationFrame(samm);
   }
-  suurus(); maapind();
-  const paring = tana();
-  window.HYYF_AVALEHT.tana = paring.then((v) => v.lause, () => null);
-  paring.then((v) => { if (!VIIVITUS) document.getElementById("pealkiri").textContent = v.lause; seemned(v.seeni); })
-    .catch(() => seemned(0))
-    .then(() => joonista());
+  suurus(); seemned(); joonista();
   let ootel;
-  addEventListener("resize", () => { clearTimeout(ootel); ootel = setTimeout(() => { suurus(); maapind(); seemned(seeni); kaader(99); }, 200); });
+  addEventListener("resize", () => { clearTimeout(ootel); ootel = setTimeout(() => { suurus(); maapind(); seemned(); kaader(99); }, 200); });
 })();
