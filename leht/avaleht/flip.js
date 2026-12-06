@@ -7,7 +7,7 @@
   const READ = [
     "Pärast äikest tulevad kohe.", "Mul on suvila taga iga aasta olnud.", "Liiga kuiv, seeni pole.",
     "Kukeseen kasvab ainult männiku all.", "Kukeseen tahab kaske, männiga pole tal midagi teha.",
-    "Kui jaanipäeval sajab, tuleb hea seeneaasta.", "Nüüd on liiga märg, kõik mädaneb.", "Seenekohtadest ei räägita.",
+    "Kui jaanipäeval sajab, tuleb hea seeneaasta.", "Seenekohtadest ei räägita.",
     "Täiskuu ajal ei kasva midagi.", "Eile oli seal veel täis.", "Võrumaal on juba ammu.", "Sel nädalal on veel vara.",
     "Sõitsin 80 km ja tõin poole ämbri.", "Turul müüvad, järelikult kuskil on.", "Vanaema teadis kohti. Mina enam ei tea.",
   ].map((r) => `„${r}“`);

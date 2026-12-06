@@ -211,7 +211,7 @@ Avaleht ("Täna maa peal", 5.12.2026): täisekraan ilma kerimiseta, kaks canvast
 Kaart: täisekraanikaart, paneelid hõljuvad servades (14 px vahe, telefonis 10 px): logo üleval vasakul, ümarad nurganupud paremal, ajatelg all keskel (kuni 720 px), selgituse sahtel paremal (380 px), telefonis alt 80 % kõrgusega. Alla 760 px päevarida keritav, lülitite sildid peidetud.
 
 ### Named Rules
-**Liikumine on andmed.** Seente arv tuleb tänasest prognoosist (√(hektarid / hooaja tipp) × 16, telefonis kuni ekraani laius / 34); kui seeneaega pole, kasvavad ainult niidid (6+ tk, logo ümbrus enamasti vaba, 1,4 s igaüks). Nupp on kohe nähtav. Logo all vahelduvad lõputult 15 korilaste ütlust (sõnad pöörduvad ükshaaval); millest kaart tehtud on, ütleb eraldi andmenumbrite rida õhus.
+**Liikumine on andmed.** Seente arv tuleb tänasest prognoosist (√(hektarid / hooaja tipp) × 16, telefonis kuni ekraani laius / 34); kui seeneaega pole, kasvavad ainult niidid (6+ tk, logo ümbrus enamasti vaba, 1,4 s igaüks). Nupp on kohe nähtav. Logo all vahelduvad lõputult 14 korilaste ütlust (sõnad pöörduvad ükshaaval); millest kaart tehtud on, ütleb eraldi andmenumbrite rida õhus.
 
 ## Elevation & Depth
 
