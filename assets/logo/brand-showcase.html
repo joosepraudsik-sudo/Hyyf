@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="et">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hüüf – logo ja värvid</title>
+<link rel="icon" href="favicon.svg">
+<style>
+  :root { --taust: #FAFAFA; --pind: #FFFFFF; --serv: #E2E4DE; --tekst: #1A1A1A; --vaike: #5B5F58; --roheline: #1f4d3a; --kuld: #C2850E; --kuld-ere: #E3A019; --must: #0A0A0A; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--taust); color: var(--tekst); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .sein { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 56px 0; border-top: 1px solid var(--serv); }
+  h1 { font-size: 40px; line-height: 1.1; margin: 16px 0 8px; color: var(--roheline); }
+  h2 { font-size: 24px; margin: 0 0 24px; }
+  h3 { font-size: 17px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  code, pre, .fail { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+  .hero { text-align: center; padding: 72px 0 56px; border-top: 0; }
+  .hero img { width: 160px; height: 160px; }
+  .hero p { color: var(--vaike); max-width: 560px; margin: 0 auto; }
+  .kaks { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 32px; align-items: start; }
+  .selgitus { position: relative; background: var(--pind); border: 1px solid var(--serv); border-radius: 12px; padding: 24px; }
+  .selgitus img { display: block; width: 260px; height: 260px; margin: 0 auto; }
+  .silt { position: absolute; font-size: 13px; color: var(--roheline); background: var(--pind); border: 1px solid var(--serv); border-radius: 6px; padding: 2px 8px; }
+  .ruudustik { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+  .kaart { border: 1px solid var(--serv); border-radius: 12px; overflow: hidden; background: var(--pind); }
+  .kaart.lai { grid-column: 1 / -1; }
+  .kaart .ala { display: flex; align-items: center; justify-content: center; min-height: 200px; padding: 32px; }
+  .kaart .ala img { max-width: 100%; }
+  .kaart .jalus { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--serv); font-size: 14px; }
+  .kaart .jalus a { color: var(--roheline); margin-left: 10px; }
+  .hele { background: var(--taust); } .tume { background: var(--must); } .hele-valge { background: #FFFFFF; }
+  .varvid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+  .varv { border: 1px solid var(--serv); border-radius: 12px; overflow: hidden; background: var(--pind); }
+  .varv .proov { height: 96px; display: flex; align-items: flex-end; padding: 10px 12px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .varv .kirjeldus { padding: 12px; font-size: 14px; color: var(--vaike); }
+  .varv .kirjeldus strong { color: var(--tekst); display: block; }
+  pre { background: #F1F2EE; border: 1px solid var(--serv); border-radius: 12px; padding: 16px; overflow-x: auto; margin: 0 0 16px; }
+  .k { color: var(--roheline); } .s { color: #8a5a00; }
+  footer { padding: 32px 0 48px; border-top: 1px solid var(--serv); color: var(--vaike); font-size: 14px; }
+  @media (max-width: 720px) {
+    .kaks, .ruudustik { grid-template-columns: minmax(0,1fr); }
+    h1 { font-size: 32px; }
+    .selgitus img { width: 200px; height: 200px; margin-bottom: 12px; }
+    .selgitus .silt { position: static; display: inline-block; margin: 4px 4px 0 0; }
+  }
+</style>
+</head>
+<body>
+<div class="sein">
+
+  <section class="hero">
+    <img src="logo-mark.svg" alt="hüüfi märk: harilik kukeseen">
+    <h1>hüüf</h1>
+    <p>Märk on harilik kukeseen: lehtrikujuline kübar laineliste servadega ja voldid, mis laskuvad kübara alt jalale. Seda seent aitab kaart metsast leida.</p>
+  </section>
+
+  <section>
+    <h2>Mõte</h2>
+    <div class="kaks">
+      <div class="selgitus">
+        <img src="logo-mark.svg" alt="">
+        <span class="silt" style="left: 12px; top: 40px;">laineline serv</span>
+        <span class="silt" style="right: 12px; top: 96px;">lehtri sisemus</span>
+        <span class="silt" style="left: 12px; top: 150px;">jalale laskuvad voldid</span>
+        <span class="silt" style="right: 12px; bottom: 36px;">jalg</span>
+      </div>
+      <div>
+        <h3>Miks kukeseen</h3>
+        <p>Hüüf on seeneniit. Leht näitab kohta, kus niidistik kannab vilja ehk kus kukeseen on maa peal näha. Märk joonistab selle tulemuse, mitte nähtamatut niidistikku: korilane tunneb kukeseene esimese pilguga ära.</p>
+        <p>Kukeseent eristavad teistest seentest kaks asja: lehtrikujuline kübar ja eoslehekeste asemel voldid, mis jooksevad jalale. Mõlemad on märgis valgeks jäetud vahedena. Märk on üks kiht ja ühes värvis, nii et see töötab ka ühevärvilisena.</p>
+        <h3>Värvid</h3>
+        <p>Kuld on kukeseen ja tumeroheline mets. Märgi kuld <code>#C2850E</code> on lehe ereda kulla <code>#E3A019</code> tumedam toon, sest ere kuld jääb heledal taustal kontrastinõudest alla (2,2:1). Rohelisel plaadil on ere kuld piisavalt kontrastne (4,3:1), seepärast on rakenduseikoon ereda kullaga.</p>
+        <h3>Kiri</h3>
+        <p>Figtree SemiBold 600, väiketähtedega nagu seeneniit. Lehe kiri on juba Figtree. Tähtede tüvi on mahult lähedal märgi õhematele osadele.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Variandid</h2>
+    <div class="ruudustik">
+      <div class="kaart lai"><div class="ala hele"><img src="logo-full.svg" alt="hüüf, märk ja kiri" style="height: 96px;"></div>
+        <div class="jalus"><span>Põhilogo</span><span><span class="fail">logo-full.svg</span><a href="png/logo-full.png" download>PNG 608</a></span></div></div>
+      <div class="kaart lai"><div class="ala tume"><img src="logo-white.svg" alt="hüüf valgena" style="height: 96px;"></div>
+        <div class="jalus"><span>Tumedal taustal</span><span><span class="fail">logo-white.svg</span><a href="png/logo-white.png" download>PNG 608</a></span></div></div>
+      <div class="kaart"><div class="ala hele"><img src="logo-mark.svg" alt="märk" style="height: 128px;"></div>
+        <div class="jalus"><span>Märk</span><span><span class="fail">logo-mark.svg</span><a href="png/logo-mark-512.png" download>PNG 512</a></span></div></div>
+      <div class="kaart"><div class="ala hele-valge"><img src="logo-icon.svg" alt="rakenduseikoon" style="height: 128px;"></div>
+        <div class="jalus"><span>Rakenduseikoon</span><span><span class="fail">logo-icon.svg</span><a href="png/logo-icon-512.png" download>PNG 512</a><a href="png/logo-icon-1024.png" download>PNG 1024</a></span></div></div>
+      <div class="kaart"><div class="ala hele"><img src="logo-wordmark.svg" alt="hüüf kiri" style="height: 64px;"></div>
+        <div class="jalus"><span>Sõnamärk</span><span><span class="fail">logo-wordmark.svg</span><a href="png/logo-wordmark.png" download>PNG 720</a></span></div></div>
+      <div class="kaart"><div class="ala tume"><img src="favicon.svg" alt="favicon" style="width: 64px; height: 64px;"></div>
+        <div class="jalus"><span>Favicon, 16×16 px</span><span><span class="fail">favicon.svg</span><a href="png/favicon-16.png" download>16</a><a href="png/favicon-32.png" download>32</a><a href="png/favicon-48.png" download>48</a></span></div></div>
+      <div class="kaart lai"><div class="ala hele"><img src="logo-black.svg" alt="hüüf mustana" style="height: 96px;"></div>
+        <div class="jalus"><span>Ühevärviline</span><span><span class="fail">logo-black.svg</span><a href="png/logo-black.png" download>PNG 608</a></span></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Värvid</h2>
+    <div class="varvid">
+      <div class="varv"><div class="proov" style="background:#C2850E;color:#1A1A1A">#C2850E</div><div class="kirjeldus"><strong>Kukeseen</strong>Märk heledal taustal (3,0:1)</div></div>
+      <div class="varv"><div class="proov" style="background:#E3A019;color:#1A1A1A">#E3A019</div><div class="kirjeldus"><strong>Ere kuld</strong>Märk rohelisel, kaardi aktsendid</div></div>
+      <div class="varv"><div class="proov" style="background:#1f4d3a;color:#FFFFFF">#1f4d3a</div><div class="kirjeldus"><strong>Mets</strong>Kiri ja ikooni plaat (9,2:1)</div></div>
+      <div class="varv"><div class="proov" style="background:#FAFAFA;color:#1A1A1A;border-bottom:1px solid #E2E4DE">#FAFAFA</div><div class="kirjeldus"><strong>Taust</strong>Logo põhitaust</div></div>
+      <div class="varv"><div class="proov" style="background:#1A1A1A;color:#FFFFFF">#1A1A1A</div><div class="kirjeldus"><strong>Must</strong>Ühevärviline logo</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Kiri</h2>
+    <div class="kaks">
+      <div class="selgitus"><img src="logo-wordmark.svg" alt="hüüf Figtree SemiBold kirjas" style="width: 100%; height: auto;"></div>
+      <div>
+        <p><strong>Figtree SemiBold 600</strong>, väiketähed.</p>
+        <p>Litsents SIL Open Font License 1.1 (The Figtree Project Authors). Sõnamärk on failides kõveratena, nii et logo ei vaja paigaldatud fonti.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Arendajale</h2>
+<pre><span class="k">theme</span>: { <span class="k">extend</span>: { <span class="k">colors</span>: {
+  <span class="k">hyyf</span>: {
+    <span class="k">kuld</span>: <span class="s">'#C2850E'</span>,
+    <span class="k">ere</span>: <span class="s">'#E3A019'</span>,
+    <span class="k">mets</span>: <span class="s">'#1f4d3a'</span>,
+    <span class="k">taust</span>: <span class="s">'#FAFAFA'</span>,
+  },
+} } }</pre>
+<pre>assets/logo/
+├── logo-mark.svg       märk, 64×64 (kõigi teiste allikas)
+├── logo-full.svg       märk + kiri, 152×72
+├── logo-wordmark.svg   ainult kiri, 180×40
+├── logo-icon.svg       rakenduseikoon, 512×512 rohelisel plaadil
+├── favicon.svg         16×16, ainult siluett
+├── logo-white.svg      valge, tumedale taustale
+├── logo-black.svg      must, heledale taustale
+└── png/                logo-icon 512 ja 1024, logo-mark 512, logo-full,
+                        logo-white, logo-black 608×288, logo-wordmark 720×160,
+                        favicon 16, 32, 48</pre>
+  </section>
+
+  <footer>hüüf · logo ja värvid · korilase kompass</footer>
+</div>
+</body>
+</html>

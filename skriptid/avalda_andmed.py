@@ -26,7 +26,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 EESTI = BASE / "leht" / "andmed" / "eesti"
 ILM = BASE / "andmed" / "eesti" / "ilm"
-ILMA_FAILID = ("ilm.json.gz", "ilm.bin.gz")       # daily, written by the workflow
+ILMA_FAILID = ("ilm.json.gz", "ilm.bin.gz", "avaleht.json.gz", "avaleht.bin.gz")   # daily, written by the workflow
 MAX_FAIL = 25 * 1024 * 1024                         # Cloudflare Pages: 25 MiB per file
 
 

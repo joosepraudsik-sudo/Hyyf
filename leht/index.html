@@ -1,122 +1,38 @@
 <!doctype html>
-<html lang="et" data-theme="light">
+<html lang="et">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hüüf – korilase kompass</title>
-  <meta name="description" content="Kus on täna ja lähipäevil kõige tõenäolisem leida kukeseeni.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css">
+  <title>hüüf – kukeseenekaart kogu Eesti metsast</title>
+  <meta name="description" content="Tasuta kaart, mis näitab iga päev, kus Eesti metsas on kõige tõenäolisem leida kukeseeni – täna ja kümme päeva ette.">
+  <meta name="theme-color" content="#eef1f1">
+  <link rel="icon" href="favicon.svg">
+  <link rel="preload" href="avaleht/fondid/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="avaleht/avaleht.css?v=69">
 </head>
 <body>
-  <div id="kaart" aria-label="Kaart"></div>
+  <!-- ground, web and logo on one canvas; the rising mushrooms on the other -->
+  <canvas id="taust" aria-hidden="true"></canvas>
+  <canvas id="os" aria-hidden="true"></canvas>
 
-  <button type="button" id="brand" class="brand klaas" title="Mida kukeseen vajab" aria-haspopup="dialog">
-    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
-      <!-- harilik kukeseen: wavy funnel cap, ridges running down the stem -->
-      <path class="logo-seen" d="M3.5 11.5C4.5 8.2 8 7.2 11 8.8c3-1.9 6.2-1.2 9 .4 2.8-1.6 6-2.3 9-.4 3-1.6 6.5-.6 7.5 2.7-1 3.6-7.6 7-11.6 10.6l-.5 11.4c0 1.8-1.7 3-4.4 3s-4.4-1.2-4.4-3l-.5-11.4C11.1 18.5 4.5 15.1 3.5 11.5z"/>
-      <path class="logo-lehter" d="M9 10.6c5.5 2.2 16.5 2.2 22 0"/>
-      <g class="logo-voldid">
-        <path d="M8 13.6c4 2 7 4.6 8.6 9"/><path d="M13.5 15.3c2.3 1.8 3.8 4.3 4.6 7.9"/>
-        <path d="M20 15.9v8"/><path d="M26.5 15.3c-2.3 1.8-3.8 4.3-4.6 7.9"/><path d="M32 13.6c-4 2-7 4.6-8.6 9"/>
-      </g>
-    </svg>
-    <div class="brand-tekst">
-      <strong>Hüüf</strong>
-      <span>Harilik kukeseen</span>
-      <span class="ladina">Cantharellus cibarius</span>
+  <main>
+    <h1 class="peidus">hüüf – kukeseenekaart kogu Eesti metsast</h1>
+    <!-- what the map is made of, in the air above the forest floor -->
+    <dl class="arvud">
+      <div><dt>1,77</dt><dd>miljonit metsaeraldist</dd></div>
+      <div><dt>2,2</dt><dd>miljonit hektarit metsa</dd></div>
+      <div><dt>220</dt><dd>miljonit 10 × 10 m ruutu</dd></div>
+      <div><dt>766 627</dt><dd>mullakaardi ala</dd></div>
+      <div><dt>836</dt><dd>ilmapunkti</dd></div>
+    </dl>
+    <div class="lopp" id="lopp">
+      <p class="vastus" id="pealkiri" data-flip-kast aria-label="Mida metsas räägitakse">„Pärast äikest tulevad kohe.“</p>
+      <a class="nupp" href="kaart.html">Ava kaart</a>
     </div>
-  </button>
+  </main>
 
-  <div class="nurganupud">
-    <div class="menyy-hoidja">
-      <button id="aluskaart-nupp" class="ring klaas" aria-expanded="false" aria-controls="aluskaart" title="Aluskaart" aria-label="Aluskaart">
-        <svg viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/></svg>
-      </button>
-      <div id="aluskaart" class="menyy klaas" role="group" aria-label="Aluskaart" hidden>
-        <span class="menyy-pealkiri">Aluskaart</span>
-        <button data-kiht="loodus" class="aktiivne">Looduskaart</button>
-        <button data-kiht="topo">Topo</button>
-        <button data-kiht="foto">Ortofoto</button>
-        <button data-kiht="kaart">Eesti kaart</button>
-      </div>
-    </div>
-    <button id="giid-nupp" class="ring klaas" title="Kuidas hinne tekib" aria-label="Kuidas hinne tekib">
-      <svg viewBox="0 0 24 24"><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.25c-.7.35-1.1 1-1.1 1.75v.5M12 17h.01"/></svg>
-    </button>
-  </div>
-
-  <section id="ajatelg" class="ajatelg klaas" aria-live="polite">
-    <div class="ajatelg-pea">
-      <div class="pea-nupud">
-        <button id="kiht-nupp" class="luliti" aria-pressed="true" title="Seenekaart sisse või välja">
-          <svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/></svg><span>Seenekaart</span>
-        </button>
-        <button id="parimad-nupp" class="luliti" aria-pressed="true" title="Parimad kohad sisse või välja">
-          <svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span>Parimad kohad</span>
-        </button>
-        <button id="hyyf-nupp" class="luliti" aria-pressed="false" title="Minu seenekohad kaardile">
-          <svg viewBox="0 0 24 24"><path d="M3.5 10.5C4 6.5 7.6 4 12 4s8 2.5 8.5 6.5c-2.6 1-5.4 1.4-8.5 1.4s-5.9-.4-8.5-1.4z"/><path d="M10 12l-.6 7.2a1.5 1.5 0 0 0 1.5 1.6h2.2a1.5 1.5 0 0 0 1.5-1.6L14 12"/></svg><span>Hüüf</span>
-        </button>
-      </div>
-      <div class="menyy-hoidja kalender-hoidja">
-        <button id="kalender-nupp" class="kalender-nupp" aria-expanded="false" aria-controls="kalender-menyy" title="Kuupäev või head metsad">
-          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span id="kalender-silt"></span>
-        </button>
-        <div id="kalender-menyy" class="menyy klaas kalender-menyy" hidden>
-          <input type="date" id="kuupaev" aria-label="Kuupäev">
-          <div id="reziim" class="segment" role="group" aria-label="Mida kaart näitab">
-            <button data-reziim="tana" class="aktiivne">Seeneaeg</button>
-            <button data-reziim="koht">Head metsad</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="paeva-osa" class="paevarida">
-      <div id="paevad" class="paevad" role="group" aria-label="Päev"></div>
-    </div>
-
-    <p id="vananenud" class="vananenud" role="status" hidden></p>
-    <p id="kokkuvote" class="kokkuvote"></p>
-    <ul id="legend" class="legend"></ul>
-  </section>
-
-  <aside id="sahtel" class="sahtel klaas" hidden aria-labelledby="sahtel-pealkiri">
-    <header class="sahtel-pea">
-      <div class="sahtel-pea-vasak"><span id="sahtel-hinne" class="sahtel-hinne"></span>
-        <div class="sahtel-pea-tekst"><span id="sahtel-silt" class="otsus-silt"></span><div id="sahtel-koord" class="koord"></div></div></div><h2 id="sahtel-pealkiri" class="peidetud">Koha selgitus</h2>
-      <button id="sahtel-sulge" class="ring-vaike" title="Sulge" aria-label="Sulge">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-    </header>
-    <div id="selgitus" class="sahtel-sisu"></div>
-  </aside>
-
-  <dialog id="seeninfo" aria-labelledby="seeninfo-pealkiri">
-    <header class="giid-pea">
-      <h2 id="seeninfo-pealkiri">Harilik kukeseen</h2>
-      <button class="ring-vaike" id="seeninfo-sulge" title="Sulge" aria-label="Sulge">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-    </header>
-    <div id="seeninfo-sisu"></div>
-  </dialog>
-
-  <dialog id="giid" aria-labelledby="giid-pealkiri">
-    <header class="giid-pea">
-      <h2 id="giid-pealkiri">Kuidas hinne tekib</h2>
-      <button class="ring-vaike" id="giid-sulge" title="Sulge" aria-label="Sulge">
-        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-    </header>
-    <div id="giid-sisu"></div>
-  </dialog>
-
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="app.js"></script>
+  <script>window.HYYF_VIIVITUS = .4;</script>
+  <script src="avaleht/avaleht.js?v=69"></script>
+  <script src="avaleht/flip.js?v=69"></script>
 </body>
 </html>

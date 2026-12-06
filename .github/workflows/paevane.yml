@@ -75,6 +75,9 @@ jobs:
       - name: Eksport (ainult ilm)
         run: uv run python -I skriptid/eksport_eesti.py --ainult-ilm
 
+      - name: Avalehe seis (Eesti täpikaart ja päevad)
+        run: uv run python -I skriptid/avaleht.py
+
       - name: Avaldatav kaust
         run: |
           rm -rf _site

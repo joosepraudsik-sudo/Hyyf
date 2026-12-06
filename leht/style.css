@@ -377,7 +377,7 @@ body { font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 .brand-tekst strong { font-size: 17px; font-weight: 700; color: var(--aktsent); }
 .logo { color: #e3a019; }
 .logo { width: 38px; height: 38px; }
-.logo-seen { fill: #eaa91c; }
+.logo-seen { fill: #C2850E; }
 .logo-lehter { fill: none; stroke: #c98a10; stroke-width: 1.2; stroke-linecap: round; }
 .logo-voldid { fill: none; stroke: #b9780b; stroke-width: 1; stroke-linecap: round; opacity: .85; }
 .brand-tekst .ladina { font-style: italic; font-size: 11px; color: var(--tint-3); }
