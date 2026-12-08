@@ -34,6 +34,9 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .flip-rida { grid-area: 1 / 1; text-wrap: balance; }
 .flip-sona { display: inline-block; backface-visibility: hidden; transform-origin: 50% 55%; }
 .lopp .vastus { font-weight: 500; }
+.flip-rida:not(.flip-lopp) { color: var(--tint-2); }
+/* the closing line takes the sayings' place: no quotation marks, the wordmark's ink, heavier and a step larger */
+.flip-lopp { opacity: 0; font-weight: 700; font-size: 1.1em; letter-spacing: -.005em; color: var(--tint); align-self: center; }
 
 /* what the map is made of: a row of figures in the air above the moss, clear of the rising mushrooms */
 .arvud { position: fixed; z-index: 2; left: 0; right: 0; top: 0; height: calc(20vh - 40px); margin: 0; padding: 0 clamp(20px, 4vw, 56px);

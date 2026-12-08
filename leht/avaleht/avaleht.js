@@ -12,7 +12,7 @@
     "M44.81 24.41Q42.79 24.41 41.33 23.59Q39.87 22.77 39.09 21.02Q38.3 19.27 38.3 16.53V6.86H42.14V15.63Q42.14 17.66 42.62 18.79Q43.1 19.92 43.94 20.37Q44.78 20.81 45.87 20.81Q47.83 20.85 48.89 19.54Q49.95 18.24 49.95 15.81V6.86H53.76V24H50.16L49.99 21.57Q49.17 22.94 47.85 23.67Q46.53 24.41 44.81 24.41ZM50.54 3.29Q49.71 3.29 49.1 2.67Q48.48 2.06 48.48 1.23Q48.48 0.38 49.1 -0.24Q49.71 -0.86 50.54 -0.86Q51.39 -0.86 52.01 -0.24Q52.63 0.38 52.63 1.23Q52.63 2.06 52.01 2.67Q51.39 3.29 50.54 3.29ZM41.83 3.29Q41.01 3.29 40.39 2.67Q39.77 2.06 39.77 1.23Q39.77 0.34 40.39 -0.26Q41.01 -0.86 41.83 -0.86Q42.69 -0.86 43.3 -0.26Q43.92 0.34 43.92 1.23Q43.92 2.06 43.3 2.67Q42.69 3.29 41.83 3.29Z",
     "M59.73 24V10.01H56.78V6.86H59.73V5.04Q59.73 2.33 61.08 0.87Q62.43 -0.58 65.18 -0.58Q66.07 -0.58 67.08 -0.29Q68.09 0 69.02 0.48L67.61 3.33Q66.96 3.02 66.46 2.88Q65.97 2.74 65.59 2.74Q64.56 2.74 64.06 3.41Q63.57 4.08 63.57 5.59V6.86H68.06V10.01H63.57V24Z",
   ];
-  const SEENI = 4;           // mushrooms on a wide screen, 3 on a phone (user 6.12.2026: three or four at most)
+  // mushrooms: 4 on a wide screen, 3 on a phone (user 6.12.2026: three or four at most), see seemned()
   const VIHM = 2.4;          // a short light rain first, s; the mushrooms come up as it ends
   const VIIVITUS = window.HYYF_VIIVITUS || 0;
   const params = new URLSearchParams(location.search);
@@ -92,15 +92,87 @@
     tc.save(); tc.fillStyle = TINT; tc.translate(L.sonaX, L.sonaY); tc.scale(L.sw / 71, L.sw / 71); tc.translate(1, 1); for (const p of SONA_P) tc.fill(p); tc.restore();
   }
 
-  // ---------- the moving part: mushrooms on the moss line, each on its thread ----------
+  // ---------- the moving part: chanterelles on the moss line ----------
+  // Not the logo: each one is drawn from its own parameters, seen a little from above. A grown one is a
+  // lopsided funnel: the cap's opening shows as an uneven oval (the hollow inside darker), the rim waves and
+  // rolls in, the ridges run down from the rim onto a stem that narrows to the ground. A young one is a domed
+  // button barely wider than its stem. They come up in families from one thread, as chanterelles do.
+  function seen(r, h, noor) {
+    const w = h * (noor ? .86 : .95 + r() * .3), st = w * (noor ? .56 : .34), sb = w * (noor ? .5 : .24);
+    const e = w * (noor ? .2 : .15);                                  // half-height of the cap's oval
+    const kalle = (r() - .5) * h * (noor ? .06 : .16);                 // one side of the rim higher
+    const f1 = r() * 6, f2 = r() * 6, l1 = 2 + Math.floor(r() * 2), l2 = 4 + Math.floor(r() * 3);
+    const laine = (x) => (Math.sin(x / w * Math.PI * l1 + f1) * .6 + Math.sin(x / w * Math.PI * l2 + f2) * .4) * h * (noor ? .012 : .03);
+    const rim = (x) => -h + (x / w) * kalle * 2 + laine(x);             // rim height along the cap
+    const ov = (x) => e * Math.sqrt(Math.max(0, 1 - (2 * x / w) ** 2));
+    const N = 24, xs = Array.from({ length: N + 1 }, (_, i) => -w / 2 + w * i / N);
+    const ylt = -h * (noor ? .42 : .5);                                // where the stem meets the cap's underside
+    // underside and stem, ending in the near edge of the rim
+    const alus = new Path2D();
+    alus.moveTo(-sb / 2, 0);
+    alus.bezierCurveTo(-sb * .55, -h * .18, -st / 2, ylt * .6, -st / 2, ylt);
+    alus.bezierCurveTo(-st / 2, ylt - h * .14, -w * .3, rim(-w / 2) + e * 1.2, -w / 2, rim(-w / 2));
+    for (const x of xs) alus.lineTo(x, rim(x) + ov(x) * (noor ? .6 : 1));
+    alus.bezierCurveTo(w * .3, rim(w / 2) + e * 1.2, st / 2, ylt - h * .14, st / 2, ylt);
+    alus.bezierCurveTo(st / 2, ylt * .6, sb * .55, -h * .18, sb / 2, 0);
+    alus.quadraticCurveTo(0, h * .05, -sb / 2, 0);
+    // the cap's top: an oval for a funnel, a dome for a button
+    const pealne = new Path2D();
+    pealne.moveTo(xs[0], rim(xs[0]));
+    if (noor) {
+      for (const x of xs) pealne.lineTo(x, rim(x) - h * .34 * Math.sqrt(Math.max(0, 1 - (2 * x / w) ** 2)) - ov(x) * .3);
+    } else {
+      for (const x of xs) pealne.lineTo(x, rim(x) - ov(x));
+    }
+    for (const x of [...xs].reverse()) pealne.lineTo(x, rim(x) + ov(x) * (noor ? .6 : 1));
+    pealne.closePath();
+    // the hollow of the funnel, nearer the far rim (we look down into it)
+    let lohk = null;
+    if (!noor) {
+      lohk = new Path2D(); const lw = w * .5, le = e * .5, cy = -h + e * .05;
+      for (let i = 0; i <= 20; i++) {
+        const a = i / 20 * Math.PI * 2, x = Math.cos(a) * lw / 2, y = cy + Math.sin(a) * le + (x / w) * kalle * 2;
+        i ? lohk.lineTo(x, y) : lohk.moveTo(x, y);
+      }
+      lohk.closePath();
+    }
+    // the rolled near rim, a thin darker line
+    const serv = new Path2D(); serv.moveTo(xs[0], rim(xs[0]));
+    for (const x of xs) serv.lineTo(x, rim(x) + ov(x) * (noor ? .6 : 1));
+    // ridges, forking now and then, from under the rim down onto the stem
+    const sooned = new Path2D(), n = noor ? 3 : Math.max(5, Math.round(h / 5));
+    for (let i = 0; i < n; i++) {
+      const f = (i + .5) / n - .5, x0 = f * w * .92, y0 = rim(x0) + ov(x0) * (noor ? .6 : 1);
+      const x1 = f * st * .8, y1 = ylt + h * .1;
+      sooned.moveTo(x0, y0); sooned.quadraticCurveTo(x0 * .35, ylt - h * .06, x1, y1);
+      if (!noor && r() < .45) { sooned.moveTo(x0 + w * .05 * Math.sign(f || 1), y0); sooned.quadraticCurveTo(x0 * .5, ylt, x1, (y1 + ylt) / 2); }
+    }
+    return { alus, pealne, lohk, serv, sooned };
+  }
+
   let tilgad = [];
   function seemned() {
-    const r = rnd(2040);
-    seened = []; const n = kitsas ? SEENI - 1 : SEENI;
-    const vahe = W / (n + 1), jarg = [2, 0, 3, 1];                  // they do not come up left to right
-    for (let i = 0; i < n; i++) {
-      const x = vahe * (i + 1) + (r() - .5) * vahe * .5, s = (kitsas ? 28 : 40) * (.8 + r() * .35) / 64, kald = (r() - .5) * .18;
-      seened.push({ x, s, kald, niit: niit(r, x, K.maa + 4, 14 + r() * 16), algus: VIIVITUS + VIHM * .55 + jarg[i % 4] * .3 + r() * .1 });
+    const r = rnd(2040), k = kitsas ? .72 : 1, maa = K.maa + 5;
+    seened = [];
+    const algus0 = VIIVITUS + VIHM * .55;
+    // families: [share of the width, [dx, height, young?, delay] ...]. Each family has one thread from below
+    // and a short branch to each of its mushrooms. Kept clear of the logo's middle so the page stays calm.
+    const pered = kitsas
+      ? [[.24, [[0, 42, 0, 0], [-15, 18, 1, .5], [15, 27, 0, .25]]],
+         [.78, [[0, 34, 0, .15], [12, 14, 1, .6]]]]
+      : [[.2, [[0, 44, 0, 0], [22, 31, 0, .3], [-17, 16, 1, .65], [36, 11, 1, .9]]],
+         [.6, [[0, 24, 0, .45], [-12, 13, 1, .8]]],
+         [.81, [[0, 39, 0, .15], [-15, 12, 1, .55], [14, 22, 0, .4]]]];
+    for (const [osa, pere] of pered) {
+      const kx = W * osa + (r() - .5) * W * .03;
+      const juur = niit(r, kx, maa + 14, 14 + r() * 10);
+      for (const [dx, h, noor, viide] of pere) {
+        const x = kx + dx * k, alus = maa + (r() - .5) * 3;
+        seened.push({ x, alus, kuju: seen(r, h * k, noor), kald: dx * .005 + (r() - .5) * .08,
+          toon: noor ? "#cf9418" : r() < .5 ? KULD : "#c98c12",
+          oks: dx ? [[x, alus], [x + (kx - x) * .5, alus + 7], [kx, maa + 14]] : null, juur, algus: algus0 + viide + r() * .08,
+          sammal: Array.from({ length: 4 }, () => [(r() - .5) * h * k * .5, (r() - .5) * 4, 4 + r() * 6]) });
+      }
     }
     // rain: thin, sparse, slightly slanted streaks in the air that end on the moss
     const rv = rnd(77); tilgad = [];
@@ -124,15 +196,31 @@
     oc.clearRect(0, 0, W, H);
     vihm(t);
     oc.lineWidth = .9; oc.strokeStyle = "rgba(196,176,140,.55)"; oc.lineJoin = "round";
+    const joonistatud = new Set();
     for (const s of seened) {
       const u = clamp((t - s.algus) / .7);                         // the thread grows up from the sand to the surface
       if (u <= 0) continue;
-      const p = [...s.niit].reverse(), k = Math.max(2, Math.ceil(o3(u) * p.length));
-      joon(oc, p, k);
+      if (!joonistatud.has(s.juur)) {                              // a shared thread is drawn once
+        joonistatud.add(s.juur);
+        const p = [...s.juur].reverse(); joon(oc, p, Math.max(2, Math.ceil(o3(u) * p.length)));
+      }
+      if (s.oks && u > .5) joon(oc, [...s.oks].reverse(), u > .8 ? 3 : 2);
       const v = clamp((t - s.algus - .55) / .5);                   // then the mushroom rises
       if (v <= 0) continue;
-      oc.save(); oc.translate(s.x, K.maa + 5); oc.rotate(s.kald); oc.scale(s.s, s.s * oBack(v)); oc.translate(-32, -60);
-      oc.fillStyle = KULD; oc.fill(MARK_P, "evenodd"); oc.restore();
+      oc.save(); oc.translate(s.x, s.alus); oc.rotate(s.kald); oc.scale(1, oBack(v));
+      const q = s.kuju;
+      oc.fillStyle = s.toon; oc.fill(q.alus);
+      oc.save(); oc.clip(q.alus); oc.strokeStyle = "rgba(120,72,6,.4)"; oc.lineWidth = .7; oc.stroke(q.sooned); oc.restore();
+      oc.fillStyle = "#d9a12a"; oc.fill(q.pealne);                     // the lit top of the cap
+      if (q.lohk) { oc.fillStyle = "#b47a0b"; oc.fill(q.lohk); }       // the hollow
+      oc.strokeStyle = "rgba(130,80,8,.55)"; oc.lineWidth = .8; oc.stroke(q.serv);
+      oc.restore();
+      // a few moss blades in front of the foot, so it stands in the moss, not on it
+      oc.lineWidth = 2; oc.strokeStyle = "#5d6a31";
+      oc.beginPath();
+      for (const [dx, dy, l] of s.sammal) { oc.moveTo(s.x + dx, s.alus + 3 + dy); oc.lineTo(s.x + dx + dy * .5, s.alus - l * v); }
+      oc.stroke();
+      oc.lineWidth = .9; oc.strokeStyle = "rgba(196,176,140,.55)";
     }
     return seened.every((s) => t > s.algus + 1.05) && tilgad.every((d) => t > d.algus + (K.maa + 40) / d.v);
   }
@@ -151,6 +239,7 @@
     t0 = performance.now(); kaib = true; requestAnimationFrame(samm);
   }
   suurus(); seemned(); joonista();
+  // the fitted line needs the real font's width
   let ootel;
   addEventListener("resize", () => { clearTimeout(ootel); ootel = setTimeout(() => { suurus(); maapind(); seemned(); kaader(99); }, 200); });
 })();
