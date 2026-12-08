@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div id="kaart" aria-label="Kaart"></div>
@@ -21,8 +21,6 @@
     </svg>
     <div class="brand-tekst">
       <strong>hüüf</strong>
-      <span>Harilik kukeseen</span>
-      <span class="ladina">Cantharellus cibarius</span>
     </div>
   </button>
 
@@ -41,47 +39,44 @@
         <button data-kiht="kaart">Eesti kaart</button>
       </div>
     </div>
+    <button id="kiht-nupp" class="ring klaas" aria-pressed="true" title="Peida seenekaart" aria-label="Seenekaart">
+      <svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/><path class="kriips" d="M4 4l16 16"/></svg>
+    </button>
     <button id="giid-nupp" class="ring klaas" title="Kuidas kaarti lugeda" aria-label="Kuidas kaarti lugeda">
       <svg viewBox="0 0 24 24"><path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.25c-.7.35-1.1 1-1.1 1.75v.5M12 17h.01"/></svg>
     </button>
   </div>
 
-  <section id="ajatelg" class="ajatelg klaas" aria-live="polite">
-    <div class="ajatelg-pea">
-      <div class="pea-nupud">
-        <button id="kiht-nupp" class="luliti" aria-pressed="true" title="Seenekaart sisse või välja" aria-label="Seenekaart">
-          <svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/></svg><span>Seenekaart</span>
-        </button>
-        <button id="parimad-nupp" class="luliti" aria-pressed="true" title="Parimad kohad sisse või välja" aria-label="Parimad kohad">
-          <svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span>Parimad kohad</span>
-        </button>
-        <button id="hyyf-nupp" class="luliti" aria-pressed="false" title="Minu seenekohad kaardile" aria-label="Minu kohad">
-          <svg viewBox="0 0 24 24"><path d="M3.5 10.5C4 6.5 7.6 4 12 4s8 2.5 8.5 6.5c-2.6 1-5.4 1.4-8.5 1.4s-5.9-.4-8.5-1.4z"/><path d="M10 12l-.6 7.2a1.5 1.5 0 0 0 1.5 1.6h2.2a1.5 1.5 0 0 0 1.5-1.6L14 12"/></svg><span>Minu kohad</span>
-        </button>
-      </div>
-      <div class="menyy-hoidja kalender-hoidja">
-        <button id="kalender-nupp" class="kalender-nupp" aria-expanded="false" aria-controls="kalender-menyy" title="Kuupäev või head metsad">
-          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span id="kalender-silt"></span>
-        </button>
-        <div id="kalender-menyy" class="menyy klaas kalender-menyy" hidden>
-          <div id="reziim" class="segment" role="group" aria-label="Mida kaart näitab">
-            <button data-reziim="tana" class="aktiivne">Seeneaeg</button>
-            <button data-reziim="koht">Head metsad</button>
-          </div>
-          <div id="kuukalender" class="kuukalender" role="group" aria-label="Kuupäev"></div>
-          <p id="kalender-vihje" class="kalender-vihje" hidden>Päeva valimine näitab selle päeva seeneaega.</p>
+  <aside id="veerg" class="veerg" aria-label="Mida kaart näitab">
+    <button id="veerg-sang" class="veerg-sang" type="button" aria-label="Kalender ja parimad kohad lahti või kinni" aria-expanded="false"><span></span></button>
+    <div id="reziim" class="reziim" role="radiogroup" aria-label="Mida kaart näitab">
+      <button type="button" role="radio" data-reziim="tana" aria-checked="true"><b>Seeneaeg</b><span>valitud päeval</span></button>
+      <button type="button" role="radio" data-reziim="koht" aria-checked="false"><b>Head metsad</b><span>ilmast sõltumata</span></button>
+    </div>
+
+    <header class="vaade-pea" aria-live="polite">
+      <h1 id="vaade-pealkiri"></h1>
+      <p id="vaade-alam" class="vaade-alam"></p>
+    </header>
+    <p id="kokkuvote" class="kokkuvote" aria-live="polite"></p>
+
+    <div class="kalender-osa">
+      <div id="kuukalender" class="kuukalender" role="group" aria-label="Kuupäev"></div>
+      <p id="kalender-vihje" class="kalender-vihje"></p>
+    </div>
+
+    <div class="veerg-lisa">
+      <ul id="legend" class="legend" aria-label="Värvid kaardil"></ul>
+      <section class="parimad" aria-labelledby="parimad-pealkiri">
+        <div class="parimad-pea">
+          <h2 id="parimad-pealkiri">Parimad kohad vaates</h2>
+          <label class="valik"><input type="checkbox" id="parimad-nupp" checked> kaardil</label>
         </div>
-      </div>
+        <ol id="parimad-loend" class="parimad-loend"></ol>
+      </section>
+      <p id="vananenud" class="vananenud" role="status" hidden></p>
     </div>
-
-    <div id="paeva-osa" class="paevarida">
-      <div id="paevad" class="paevad" role="group" aria-label="Päev"></div>
-    </div>
-
-    <p id="vananenud" class="vananenud" role="status" hidden></p>
-    <p id="kokkuvote" class="kokkuvote"></p>
-    <ul id="legend" class="legend"></ul>
-  </section>
+  </aside>
 
   <aside id="sahtel" class="sahtel klaas" hidden aria-labelledby="sahtel-pealkiri">
     <button id="sahtel-sang" class="sahtel-sang" type="button" aria-label="Sahtel suuremaks või väiksemaks"><span></span></button>
@@ -119,6 +114,6 @@
   </dialog>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

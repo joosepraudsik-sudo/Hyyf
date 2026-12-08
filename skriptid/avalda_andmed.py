@@ -2,8 +2,8 @@
 repo does not grow with every update.
 
   andmed  static map data, leht/andmed/eesti/*.gz without the daily weather files (kaart/, info/,
-          ylevaade.bin.gz, indeks.json.gz, kohad.json.gz). Run on your own computer after
-          eksport_eesti.py (1-2 times a year) and hyyf_kohad.py. The daily workflow checks it out
+          ylevaade.bin.gz, indeks.json.gz). Run on your own computer after
+          eksport_eesti.py (1-2 times a year). The daily workflow checks it out
           into leht/andmed/eesti.
   ilm     weather cache that `ilmavork.py lae` / `viljumine` and `eksport_eesti.py --ainult-ilm`
           need: andmed/eesti/ilm/{punktid,kliima,prognoos}.json and era5_*, era5land_*,
@@ -32,10 +32,10 @@ MAX_FAIL = 25 * 1024 * 1024                         # Cloudflare Pages: 25 MiB p
 
 def andmed_failid():
     files = [f for f in EESTI.rglob("*.gz") if f.parent != EESTI or f.name not in ILMA_FAILID]
-    need = [EESTI / "indeks.json.gz", EESTI / "ylevaade.bin.gz", EESTI / "kohad.json.gz"]
+    need = [EESTI / "indeks.json.gz", EESTI / "ylevaade.bin.gz"]
     missing = [f.name for f in need if not f.exists()]
     if missing or not any((EESTI / "kaart").glob("*.gz")):
-        raise SystemExit(f"Puudu: {missing or 'kaart/'} - käivita enne eksport_eesti.py (ja hyyf_kohad.py)")
+        raise SystemExit(f"Puudu: {missing or 'kaart/'} - käivita enne eksport_eesti.py")
     return EESTI, files
 
 
