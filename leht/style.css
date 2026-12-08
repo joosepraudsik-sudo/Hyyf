@@ -356,7 +356,7 @@ svg.g { width: 100%; height: auto; display: block; overflow: visible; }
   --pind-3: #e4e7e2;
   --tint: #1d2420;
   --tint-2: #4a554e;
-  --tint-3: #7b857e;
+  --tint-3: #646d67;    /* 5.3:1 on white, 4.8:1 on --pind-2 */
   --joon: #e4e7e2;
   --aktsent: #1f4d3a;
   --aktsent-tekst: #ffffff;
@@ -509,3 +509,94 @@ button.brand:hover { background: var(--pind-2); }
 .pinn circle { fill: #fff; }
 .maplibregl-popup-content { font: 13px/1.4 Figtree, sans-serif; border-radius: 10px; padding: 8px 12px; }
 .maplibregl-popup-content small { color: var(--tint-2); }
+
+
+/* =====================================================================
+   Critique fixes 8.12.2026: contrast, sizes, states, phone ergonomics
+   ===================================================================== */
+.brand-tekst .ladina { color: var(--tint-2); }
+button:focus-visible, a:focus-visible, li[tabindex]:focus-visible, .pinn:focus-visible, label:focus-within {
+  outline: 2.5px solid var(--aktsent); outline-offset: 3px; }
+.luliti[aria-pressed="true"]:focus-visible, .paev.aktiivne:focus-visible { box-shadow: 0 0 0 2px #fff; }
+::selection { background: #cfe0d5; color: var(--tint); }
+
+/* day strip and scale: nothing under 11.5 px */
+.paev .nadal { font-size: 12px; }
+.paev .kuu { font-size: 11.5px; height: 12px; }
+.paev.ebakindel .kp { color: var(--tint-3); font-weight: 500; }
+.maplibregl-ctrl-scale { font-size: 11.5px; padding: 0 5px; }
+.ebakindel-markus { color: var(--tint-2); }
+.legend[hidden] { display: none; }
+
+/* loading note over the map, top centre */
+.laadimine { position: absolute; z-index: 5; top: 16px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 14px;
+  border-radius: 10px; background: #fff; border: 1px solid var(--klaas-serv); box-shadow: var(--vari); font-size: 13.5px; font-weight: 600; }
+.laadimine[hidden] { display: none; }
+.laadimine.viga { background: #fdf1e3; border-color: #f1d3ad; color: #7a3b0c; }
+@media (max-width: 760px) { .laadimine { top: 68px; } }
+
+/* drawer head: the class is the headline, what it is made of and the score under it */
+.sahtel-pea { align-items: flex-start; }
+.sahtel-pea-tekst { gap: 6px; }
+.sahtel-pea h2 { margin: 0; font-size: inherit; }
+.otsus-silt { font-size: 17px; font-weight: 700; text-transform: none; letter-spacing: -.005em; padding: 4px 11px; border-radius: 7px; }
+.sahtel-miks { margin: 0; font-size: 13.5px; color: var(--tint); }
+.miks-hinne { display: block; margin-top: 1px; font-size: 12.5px; color: var(--tint-2); font-variant-numeric: tabular-nums; }
+.koord { flex-wrap: wrap; font-size: 12.5px; }
+a.kopeeri { text-decoration: none; }
+.n-pea { font-size: 12px; }
+.g-legend { font-size: 12px; }
+.omadused .pohjus { font-size: 12.5px; }
+.sahtel-sang { display: none; }
+
+/* wide screens: with the drawer open, the panel and the zoom buttons move into the free part */
+@media (min-width: 761px) {
+  body.sahtel-lahti .ajatelg { left: calc((100% - 408px) / 2); width: min(720px, calc(100% - 436px)); }
+  body.sahtel-lahti .maplibregl-ctrl-bottom-right { right: 404px; }
+}
+
+/* phones: a half-height sheet with a handle; the spot stays visible above it */
+@media (max-width: 760px) {
+  .sahtel { height: 56vh; height: 56dvh; transition: height .22s cubic-bezier(.2, .8, .2, 1); }
+  .sahtel.suur { height: 90vh; height: 90dvh; }
+  .sahtel-sang { display: grid; place-items: center; width: 100%; height: 22px; padding: 0; border-radius: 16px 16px 0 0; flex: none; touch-action: none; }
+  .sahtel-sang span { width: 40px; height: 5px; border-radius: 3px; background: var(--pind-3); }
+  .sahtel-pea { padding-top: 0; touch-action: none; }
+  .paev .nadal { font-size: 11.5px; }
+  .paev { flex-basis: 44px; }
+}
+
+/* touch screens: every control at least 44 px */
+@media (pointer: coarse) {
+  .luliti, .kalender-nupp { min-height: 44px; min-width: 44px; justify-content: center; }
+  .ring-vaike { width: 44px; height: 44px; }
+  .kopeeri { min-height: 36px; padding: 4px 10px; }
+  .vaade-valik button, .giid-valik button { min-height: 40px; }
+  .maplibregl-ctrl-group button { width: 44px !important; height: 44px !important; }
+  .marker { width: 36px; height: 36px; font-size: 13px; }
+  .omadused li { padding-block: 9px; }
+}
+
+/* calendar menu: mode first, then a month of days (Monday first) */
+.kalender-menyy { min-width: 268px; }
+.kuukalender { display: grid; gap: 4px; }
+.kk-pea { display: flex; align-items: center; justify-content: space-between; font-weight: 650; font-size: 14px; }
+.kk-nadal, .kk-paevad { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.kk-nadal span { font-size: 11.5px; font-weight: 650; color: var(--tint-3); }
+.kk-paevad > * { display: grid; place-items: center; height: 34px; padding: 0; border-radius: 8px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.kk-paevad button:hover { background: var(--pind-2); }
+.kk-paevad .tuhi { color: var(--pind-3); }
+.kk-paevad .tana { color: var(--aktsent); font-weight: 750; box-shadow: inset 0 0 0 1.5px var(--aktsent); }
+.kk-paevad .prognoos { color: var(--tint-2); }
+.kk-paevad .aktiivne { background: var(--aktsent); color: #fff; }
+.kalender-vihje { margin: 0; font-size: 12.5px; color: var(--tint-2); }
+.kalender-vihje[hidden] { display: none; }
+@media (pointer: coarse) { .kk-paevad > * { height: 40px; } }
+
+#giid-sisu .giid-esimene { margin-top: 12px; }
+
+/* map buttons, scale and attribution just above the panel (its height comes from app.js) */
+.maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: calc(var(--paneel, 170px) + 28px); }
+@media (max-width: 760px) {
+  .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: calc(var(--paneel, 200px) + 18px); }
+}

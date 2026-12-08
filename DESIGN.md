@@ -208,7 +208,7 @@ Päevavalge, looduslik palett: kuld ja mets bränd, kolm soojenevat klassivärvi
 
 Avaleht ("Täna maa peal", 5.12.2026): täisekraan ilma kerimiseta, kaks canvast (maapind, võrk ja logo; tõusvad seened). Kihid: õhk 0–20 % (telefonis 24 %), kõdu kuni 31 % (33 %), leetunud liiv kuni 90 %, roosteline kiht alla. Seened sambla real, logo keskel 50 % kõrgusel (laius kuni 44 % ekraanist, max 620 px; telefonis 80 %), ütlus ja nupp logo all keskel (kuni 620 px), andmenumbrid õhus ühel real (telefonis üks reas, numbrid paremale joondatud), muud teksti ega linke pole (6.12.2026).
 
-Kaart: täisekraanikaart, paneelid hõljuvad servades (14 px vahe, telefonis 10 px): logo üleval vasakul, ümarad nurganupud paremal, ajatelg all keskel (kuni 720 px), selgituse sahtel paremal (380 px), telefonis alt 80 % kõrgusega. Alla 760 px päevarida keritav, lülitite sildid peidetud.
+Kaart: täisekraanikaart, paneelid hõljuvad servades (14 px vahe, telefonis 10 px): logo üleval vasakul, ümarad nurganupud paremal, ajatelg all keskel (kuni 720 px), selgituse sahtel paremal (380 px; avatud sahtliga liiguvad paneel ja suuminupud vabasse ossa), telefonis alt poole kõrgusega sangaga (suureks 90 %). Kaardi enda nupud ja mõõtkava paneeli kohal (paneeli kõrgus `--paneel`). Sahtli pealkiri on klassi silt (17 px, 700), selle all metsa ja seeneaja aste ja väike hinne – suurt numbrit pole. Puutetundlikul ekraanil nupud ≥ 44 px. Alla 760 px päevarida keritav, lülitite sildid peidetud.
 
 ### Named Rules
 **Seened on illustratsioon.** Kõigepealt sajab 2,4 s tagasihoidlikku vihma (õhukesed hallikassinised kaldjooned, ainult õhus), vihma lõpus tõuseb 4 seent (telefonis 3); prognoos seda ei muuda. Nupp on kohe nähtav. Logo all vahelduvad lõputult 14 korilaste ütlust (sõnad pöörduvad ükshaaval); millest kaart tehtud on, ütleb eraldi andmenumbrite rida õhus.
@@ -241,7 +241,9 @@ Kergelt ümarad nurgad astmestikus 6 / 10 / 12 / 14 / 16 px: väikesed sildid ja
 - Avalehel konteinereid pole: kaart, prognoos ja riba seisavad otse taustal.
 
 ### Navigation
-- **Päevarida** (kaart): päevad 10 px nurkadega, nädalapäev väiketähtedega, valitud päev metsarohelisel; prognoosipäevad kergema kaaluga, kuu nimi esimesel päeval ja kuuvahetusel.
+- **Päevarida** (kaart): päevad 10 px nurkadega, nädalapäev väiketähtedega (12 px, telefonis 11,5), valitud päev metsarohelisel; prognoosipäevad kergema kaaluga, alates 6. prognoosipäevast tuhmim number (ebakindel), kuu nimi esimesel päeval ja kuuvahetusel. Ükski kaardi kiri pole alla 11,5 px.
+- **Kuukalender** (kaart): kalendrimenüüs oma kuuruudustik esmaspäevast, tänane päev metsrohelise rõngaga, valitud päev metsrohelisel; brauseri kuupäevavälja ei kasutata (näitas võõrast lokaati).
+- **Astmeriba** (sahtel): neutraalne metsroheline skaala `#e4e7e2` → `#1f4d3a`; klassivärve astmeribas ei kasutata.
 - **Sõnamärk** (avaleht): päise paremas servas metsrohelise "hüüf" link kaardile.
 
 ### Seened sambla real (signature, avaleht)

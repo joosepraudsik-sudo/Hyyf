@@ -24,8 +24,14 @@ const KLASSID = {
 };
 const ASTE_KOHT = ["suurepärane", "väga hea", "hea", "keskmine"];
 const ASTE_AEG = ["väga hea", "hea", "keskmine", "vähe"];
-// text colour on a class colour
-const tekstVarv = (hex) => ([1, 3, 5].reduce((s, k, i) => s + parseInt(hex.slice(k, k + 2), 16) * [0.3, 0.59, 0.11][i], 0) < 150 ? "#fff" : "#2a1606");
+// text colour on a class colour: dark or white, whichever has the higher contrast
+const heledus = (hex) => [1, 3, 5].reduce((s, k, i) => {
+  const c = parseInt(hex.slice(k, k + 2), 16) / 255;
+  return s + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+}, 0);
+const tekstVarv = (hex) => (1.05 / (heledus(hex) + 0.05) > (heledus(hex) + 0.05) / 0.06 ? "#fff" : "#16241c");
+// hectares with the Estonian thousands separator (502 562)
+const haTekst = (x) => `${Math.round(x).toLocaleString("et-EE")} ha`;
 const SILE = 5;        // finest drawing resolution per 50 m cell
 const SILU_KORDI = 2;  // smoothing passes for the class fields (more = rounder, small spots fade)
 const NADALAPAEV = ["P", "E", "T", "K", "N", "R", "L"];
@@ -40,9 +46,11 @@ const MIN_RAKKE = 4;         // 4 x 50 m cells = 1 ha
 const PUUD = { MA: "mänd", KU: "kuusk", KS: "kask", HB: "haab", LV: "hall lepp", LM: "sanglepp", TA: "tamm",
   LH: "lehis", SA: "saar", VA: "vaher", PN: "pärn", RE: "remmelgas", JA: "jalakas", NU: "nulg", TS: "ebatsuuga",
   SD: "seedermänd", PP: "pappel", TM: "toomingas", PI: "pihlakas" };
-const TEGUR_NIMI = { puuliik: "Puuliigid", vanus: "Puistu vanus", valgus: "Valgus (võrastik olemas)",
-  kasvukoht: "Metsatüüp", muld: "Muld", mikroniiskus: "Maastiku niiskus", okotoon: "Soo serv (ökotoon)",
-  sidusus: "Metsamassiiv", tihedus: "Võra tihedus" };
+// "valgus" asks whether there is a canopy at all (a clearing has no host trees), "tihedus" how much
+// light still reaches the ground: two different questions, named so they do not seem to contradict
+const TEGUR_NIMI = { puuliik: "Puuliigid", vanus: "Puistu vanus", valgus: "Puud olemas",
+  kasvukoht: "Metsatüüp", muld: "Muld", mikroniiskus: "Maastiku niiskus", okotoon: "Soo serv",
+  sidusus: "Metsamassiiv", tihedus: "Valgus maapinnal" };
 
 const olek = { reziim: "tana", parimadNahtav: true, hyyfNahtav: false, paev: 0, p0: 0, markerid: [], kihtNahtav: true, kaardiVaade: "ylevaade" };
 try { olek.parimadNahtav = localStorage.getItem("hyyf-parimad") !== "ei"; } catch (e) { /* private mode */ }
@@ -294,20 +302,30 @@ const sileSuum = () => { const z = map.getZoom(); return z >= 14 ? SILE : z >= 1
 function joonista() {
   olek.versioon = (olek.versioon || 0) + 1;
   uuendaKaart();
+  kirjutaAadress();
 }
 
 // draw what the view needs and is not yet drawn for this day and mode, then the panel and best spots
 async function uuendaKaart() {
   const voti = `${olek.reziim}|${olek.paev}|${olek.versioon}`;
-  // the overview only while it is on the map (zooming out draws it then)
-  if (map.getZoom() < Z_LEHT) joonistaVork(olek.yle, 2, voti);
+  const kehtib = () => voti === `${olek.reziim}|${olek.paev}|${olek.versioon}`;
+  // the overview while it is on the map (zooming out draws it then)
+  if (map.getZoom() < Z_LEHT) { joonistaVork(olek.yle, 2, voti); naitaYlevaadet(true); laadimine(null); }
   else {
     const lehed = vaateLehed();
-    if (lehed.some((G) => !G.kiht)) document.getElementById("kokkuvote").textContent = "Laen selle vaate metsi…";
-    await Promise.allSettled(lehed.map(laeLeht));
-    if (voti !== `${olek.reziim}|${olek.paev}|${olek.versioon}`) return;   // a newer call took over
+    // zoomed in, the overview stays until the view's sheets are drawn, so the colour never vanishes
+    // (only when a sheet must come over the network; loaded sheets redraw over their old picture)
+    if (lehed.some((G) => !G.kiht)) { joonistaVork(olek.yle, 2, voti); naitaYlevaadet(true); laadimine("Laen metsi…"); }
+    const tulemus = await Promise.allSettled(lehed.map(laeLeht));
+    if (!kehtib()) return;   // a newer call took over
     const sile = sileSuum();
     for (const G of vaateLehed()) if (G.kiht) joonistaVork(G, sile, voti);
+    if (tulemus.some((t) => t.status === "rejected")) laadimine("Osa metsi jäi laadimata.", true);
+    else {
+      laadimine(null);
+      // hide the overview once the sheet pictures are on screen
+      map.once("idle", () => { if (kehtib() && map.getZoom() >= Z_LEHT) naitaYlevaadet(false); });
+    }
   }
   // sheets far from the view leave the map (their data stays in memory for a while)
   const lahedal = new Set(vaateLehed(1));
@@ -370,7 +388,7 @@ function uuendaJooned() {
 
 function lisaPiirjooneKihid() {
   map.addSource("piirid", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-  for (const [id, yle, z] of [["piirid-yle", true, { maxzoom: Z_LEHT }], ["piirid", false, { minzoom: Z_LEHT }]]) {
+  for (const [id, yle, z] of [["piirid-yle", true, {}], ["piirid", false, { minzoom: Z_LEHT }]]) {
     map.addLayer({ id, type: "line", source: "piirid", filter: ["==", ["get", "yle"], yle], ...z,
                    layout: { "line-join": "round", "line-cap": "round", visibility: olek.kihtNahtav ? "visible" : "none" },
                    paint: { "line-color": ["match", ["get", "k"], 0, JOON_VARV[0], 1, JOON_VARV[1], JOON_VARV[2]], "line-width": 1.6 } },
@@ -407,7 +425,12 @@ function pilt(G, sile, ll = G.lngLat) {
   const W = G.laius, H = G.korgus, kl = G.kl;
   const varvid = KLASSID[olek.reziim].map(([, c]) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)));
   const kl0 = KLASSID[olek.reziim], nk = kl0.length;
-  const valjad = kl0.map((_, k) => silu(Float32Array.from(kl, (c) => (c >= 0 && c <= k ? 1 : 0)), W, H));
+  // the overview's cells are 500 m: a lone good cell would vanish in the smoothing (its peak drops
+  // under 0.5) while the summary still counts it, so there each cell is first widened by one
+  const valjad = kl0.map((_, k) => {
+    const f = Float32Array.from(kl, (c) => (c >= 0 && c <= k ? 1 : 0));
+    return silu(G.yle ? laienda(f, W, H) : f, W, H);
+  });
   // rows of cells with nothing drawn are skipped quickly
   const tyhi = new Uint8Array(H);
   for (let y = 0; y < H; y++) tyhi[y] = valjad[nk - 1].subarray(y * W, (y + 1) * W).every((x) => x < 1e-4) ? 1 : 0;
@@ -531,6 +554,19 @@ function piirjooned(G, valjad, tyhi, s, ll) {
   return out;
 }
 
+// 3 x 3 maximum of a 0/1 cell field
+function laienda(f, W, H) {
+  const g = new Float32Array(f.length);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!f[y * W + x]) continue;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < H && xx >= 0 && xx < W) g[yy * W + xx] = 1;
+    }
+  }
+  return g;
+}
+
 // separable binomial smoothing of a cell field, SILU_KORDI passes of [1 2 1] / 4
 function silu(f, W, H) {
   let a = f, b = new Float32Array(f.length);
@@ -553,10 +589,11 @@ function naitaPilt(G, url) {
   if (!map.getSource(id)) {
     G.pilt = { laeb: true, ootel: null };
     map.addSource(id, { type: "image", url, coordinates: G.pildiNurgad || G.nurgad });
-    map.addLayer({ id, type: "raster", source: id, ...(G.yle ? { maxzoom: Z_LEHT } : { minzoom: Z_LEHT }),
+    map.addLayer({ id, type: "raster", source: id, ...(G.yle ? {} : { minzoom: Z_LEHT }),
                    layout: { visibility: olek.kihtNahtav ? "visible" : "none" },
                    paint: { "raster-opacity": KIHI_TUGEVUS, "raster-resampling": "linear", "raster-fade-duration": 0 } },
                  map.getLayer("piirid-yle") ? "piirid-yle" : olek.siltideAlt);
+    if (G.yle) naitaYlevaadet(olek.yleNahtav !== false);
     ootaPilt(G);
     return;
   }
@@ -621,9 +658,12 @@ function parimadKohad(vorgud) {
   const kandidaadid = [];
   for (const G of vorgud) for (const i of vaatesRakud(G)) if (G.kl[i] >= 0 && G.kl[i] <= hea) kandidaadid.push({ G, i });
   kandidaadid.sort((a, c) => c.G.v[c.i] - a.G.v[a.i]);
-  const valitud = [], punktis = {};
+  const valitud = [], punktis = {}, ala = vabaAla();
   for (const r of kandidaadid) {
     const [x, y] = xy(r.G, r.i), lnglat = r.G.lngLat(x + 0.5, y + 0.5);
+    // a number under the logo or the panel, or cut by the screen edge, is no use
+    const pt = map.project(lnglat);
+    if (pt.x < ala.vasak || pt.x > ala.parem || pt.y < ala.ylem || pt.y > ala.all) continue;
     if (valitud.some((k) => kaugus(k.lnglat, lnglat) < vahe)) continue;
     const p = r.G.kiht.ilmapunkt[r.i];
     if (kaugelt && (punktis[p] || 0) >= 2) continue;
@@ -655,11 +695,23 @@ function uuendaMarkerid(kohad) {
     el.className = "marker";
     el.textContent = i + 1;
     const A = olek.meta.astmed, ms = ASTE_KOHT[aste(k.h[0], A.koht)] || "nõrk", as = ASTE_AEG[aste(k.h[1], A.aeg)] || "seeni pole";
-    el.title = `${i + 1}. ${KLASSID[olek.reziim][k.kl][0].toLowerCase()}${olek.reziim === "tana" ? ` (mets ${ms}, seeneaeg ${as})` : ""}, head metsa ümber ${Math.round(k.ha)} ha`;
+    el.title = `${i + 1}. ${KLASSID[olek.reziim][k.kl][0].toLowerCase()}${olek.reziim === "tana" ? ` (mets ${ms}, seeneaeg ${as})` : ""}, head metsa ümber ${haTekst(k.ha)}`;
     el.onclick = (e) => { e.stopPropagation(); naitaSelgitust(k.lnglat); };
     el.hidden = !olek.kihtNahtav || !olek.parimadNahtav;
-    return new maplibregl.Marker({ element: el }).setLngLat(k.lnglat).addTo(map);
+    const m = new maplibregl.Marker({ element: el }).setLngLat(k.lnglat).addTo(map);
+    // MapLibre names every marker "Map marker": say which spot it is
+    el.setAttribute("aria-label", `Parim koht ${i + 1}: ${KLASSID[olek.reziim][k.kl][0].toLowerCase()}`);
+    return m;
   });
+}
+
+// the part of the map not under the logo, the corner buttons, the panel or the drawer, in pixels
+function vabaAla() {
+  const r = (id) => document.getElementById(id)?.getBoundingClientRect();
+  const brand = r("brand"), aj = r("ajatelg"), s = document.getElementById("sahtel");
+  let parem = innerWidth - 20, all = (aj?.top ?? innerHeight) - 24;
+  if (!s.hidden) { const sr = s.getBoundingClientRect(); if (innerWidth <= 760) all = Math.min(all, sr.top - 24); else parem = sr.left - 24; }
+  return { vasak: 24, ylem: (brand?.bottom ?? 60) + 22, parem, all };
 }
 
 function lulitaKiht(nahtav) {
@@ -667,7 +719,16 @@ function lulitaKiht(nahtav) {
   for (const l of map.getStyle().layers) {
     if (l.id.startsWith("hinnang-") || l.id.startsWith("piirid")) map.setLayoutProperty(l.id, "visibility", nahtav ? "visible" : "none");
   }
+  naitaYlevaadet(olek.yleNahtav !== false);
   naitaReziim();
+}
+
+// the overview picture and its outlines: always zoomed out, zoomed in only while sheets load
+function naitaYlevaadet(nahtav) {
+  olek.yleNahtav = nahtav;
+  for (const id of ["hinnang-yle", "piirid-yle"]) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", nahtav && olek.kihtNahtav ? "visible" : "none");
+  }
 }
 
 // "Hüüf": the user's own mushroom spots (hyyf_kohad.py) as pins; always off when the page opens,
@@ -684,17 +745,23 @@ async function lulitaHyyf(nahtav) {
       const el = document.createElement("div");
       el.className = "pinn";
       el.title = `${k.liik}${k.hinnang ? ` – ${k.hinnang.toLowerCase()}` : ""}`;
+      el.setAttribute("role", "button");
+      el.tabIndex = 0;
       el.innerHTML = `<svg viewBox="0 0 24 32"><path d="M12 31s-10-10.6-10-18.5a10 10 0 0 1 20 0C22 20.4 12 31 12 31z"/><circle cx="12" cy="12.5" r="4"/></svg>`;
       const popup = new maplibregl.Popup({ offset: 30, closeButton: false })
         .setHTML(`<b>${k.liik}</b>${k.hinnang ? `<br>${k.hinnang}` : ""}<br><small>${k.lat.toFixed(5)}, ${k.lon.toFixed(5)}</small>`);
       const m = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([k.lon, k.lat]);
       // the label opens here, not through the map's click (that would open the forest explanation)
       el.onclick = (e) => { e.stopPropagation(); popup.isOpen() ? popup.remove() : popup.setLngLat([k.lon, k.lat]).addTo(map); };
+      el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } };
       m.popup = popup;
       return m;
     });
   }
-  olek.hyyfPinnid.forEach((m) => { if (olek.hyyfNahtav) m.addTo(map); else { m.remove(); m.popup.remove(); } });
+  olek.hyyfPinnid.forEach((m) => {
+    if (olek.hyyfNahtav) { m.addTo(map); m.getElement().setAttribute("aria-label", `Minu koht: ${m.getElement().title}`); }
+    else { m.remove(); m.popup.remove(); }
+  });
 }
 
 function lulitaParimad(nahtav) {
@@ -728,7 +795,6 @@ function naitaReziim() {
 function uuendaPaneel() {
   const { vilj, paev, p0 } = olek;
   naitaReziim();
-  document.getElementById("kuupaev").value = vilj.kuupaevad[paev];
 
   // timeline: the anchor day and the forecast ahead; the past is reached through the calendar only
   const nupud = document.getElementById("paevad");
@@ -740,13 +806,15 @@ function uuendaPaneel() {
     if (!d || d.slice(0, 4) !== aasta) continue;
     const b = document.createElement("button");
     const prog = vilj.paeva_allikas[i] === "prognoos";
-    b.className = "paev" + (prog ? " prognoos" : "") + (d === vilj.tana ? " tana" : "") + (i === paev ? " aktiivne" : "");
+    b.className = "paev" + (prog ? " prognoos" : "") + (ebakindel(i) ? " ebakindel" : "") + (d === vilj.tana ? " tana" : "") + (i === paev ? " aktiivne" : "");
+    b.setAttribute("aria-pressed", String(i === paev));
     const kuu = +d.slice(5, 7) - 1;
     // month under the first day and wherever the month changes
     const kuuSilt = kuu !== eelmineKuu ? KUU[kuu] : "";
     eelmineKuu = kuu;
     b.innerHTML = `<span class="nadal">${d === vilj.tana ? "täna" : NADALAPAEV[new Date(d + "T12:00").getDay()]}</span><span class="kp">${+d.slice(8)}</span><span class="kuu">${kuuSilt || "&nbsp;"}</span>`;
-    b.title = `${NADALAPAEV_PIKK[new Date(d + "T12:00").getDay()]} ${+d.slice(8)}.${d.slice(5, 7)}${prog ? " · prognoos" : ""}`;
+    b.title = `${NADALAPAEV_PIKK[new Date(d + "T12:00").getDay()]} ${+d.slice(8)}.${d.slice(5, 7)}${ebakindel(i) ? " · prognoos, ebakindel" : prog ? " · prognoos" : ""}`;
+    b.setAttribute("aria-label", b.title);
     b.onclick = () => { olek.paev = i; joonista(); };
     nupud.append(b);
   }
@@ -769,26 +837,58 @@ function uuendaKokkuvote() {
     punktid[p] = (punktid[p] || 0) + 1;
     olek.klassid.forEach((c, j) => (klassiS[j] += G.kiht["S" + c][i]));
   }
+  const head = ha.reduce((s, x) => s + x, 0), paremad = ha[0] + ha[1];
+  const vaba = tana && hooaegVaba(paev);
   const legend = document.getElementById("legend");
+  // out of season there is nothing to list: three times "0 ha" only says the map is broken
+  legend.hidden = vaba;
   legend.innerHTML = KLASSID[olek.reziim].map(([nimi, c, , joon], j) =>
-    `<li><span class="lapp" style="background:${c};border:1.5px solid ${joon}"></span><span>${nimi}</span><span class="arv">${Math.round(ha[j])} ha</span></li>`).join("");
+    `<li><span class="lapp" style="background:${c};border:1.5px solid ${joon}"></span><span>${nimi}</span><span class="arv">${haTekst(ha[j])}</span></li>`).join("");
 
   const kv = document.getElementById("kokkuvote");
   const p = Object.keys(punktid).length ? +Object.entries(punktid).reduce((a, b) => (b[1] > a[1] ? b : a))[0] : null;
   const j = klassiS.indexOf(Math.max(...klassiS));
   const pohjus = () => aegPohjus(paev, p, j);
-  const head = ha.reduce((s, x) => s + x, 0), paremad = ha[0] + ha[1];
-  if (p === null) kv.innerHTML = vaateLehed().some((G) => !G.kiht) && map.getZoom() >= Z_LEHT
+  const neist = ha[0] >= 1 ? `, neist hüüfilisi ${haTekst(ha[0])}` : "";
+  const hooaegLabi = +olek.vilj.kuupaevad[paev].slice(5, 7) >= 8;
+  if (vaba) {
+    kv.innerHTML = `<b>${hooaegLabi ? "Kukeseente hooaeg on läbi." : "Kukeseente hooaeg pole veel alanud."}</b> Sel päeval pole kaardil ühtegi seenekohta. `
+      + `<button type="button" class="tekstinupp" data-reziim="koht">Vaata häid metsi</button> – kus ${hooaegLabi ? "järgmisel suvel" : "hooaja algul"} otsida.`;
+  }
+  else if (p === null) kv.innerHTML = vaateLehed().some((G) => !G.kiht) && map.getZoom() >= Z_LEHT
     ? "Laen selle vaate metsi…" : "Siin pole hinnatud metsa.";
   else if (!tana) {
+    const vabaPaev = hooaegVaba(paev);
+    const ees = vabaPaev ? "Seeneaega praegu pole – kaart näitab häid metsi. " : "";
     kv.innerHTML = head < 5
-      ? "<b>Siin häid metsi pole.</b>"
-      : `<b>Häid metsi ${Math.round(head)} ha</b>${ha[0] >= 1 ? `, neist hüüfilisi ${Math.round(ha[0])} ha` : ""}. Värv näitab ainult metsa, ilmast sõltumata.`;
+      ? `${ees}<b>Siin häid metsi pole.</b>`
+      : `${ees}<b>Häid metsi ${haTekst(head)}</b>${neist}. Värv näitab ainult metsa, ilmast sõltumata.`
+        + (vabaPaev ? "" : ` <button type="button" class="tekstinupp" data-reziim="tana">Näita seeneaega</button>`);
   }
-  else if (paremad < 5 && head >= 50) kv.innerHTML = `<b>Tagasihoidlik aeg.</b> Häid kohti ${Math.round(head)} ha, paremaid pole. ${pohjus()}`;
+  else if (paremad < 5 && head >= 50) kv.innerHTML = `<b>Tagasihoidlik aeg.</b> Häid kohti ${haTekst(head)}, paremaid pole. ${pohjus()}`;
   else if (head < 5) kv.innerHTML = `<b>Kehv aeg.</b> ${pohjus()}`;
-  else if (head < 100) kv.innerHTML = `<b>Leidub üksikuid häid kohti</b> – kokku ${Math.round(head)} ha. ${pohjus()}`;
-  else kv.innerHTML = `<b>Hea aeg – tasub minna.</b> Häid kohti kokku ${Math.round(head)} ha${ha[0] >= 1 ? `, neist hüüfilisi ${Math.round(ha[0])} ha` : ""}.`;
+  else if (head < 100) kv.innerHTML = `<b>Leidub üksikuid häid kohti</b> – kokku ${haTekst(head)}. ${pohjus()}`;
+  else kv.innerHTML = `<b>Hea aeg – tasub minna.</b> Häid kohti kokku ${haTekst(head)}${neist}.`;
+  // the forecast beyond ~5 days is shaky (the weather model, not the forest)
+  if (tana && !vaba && ebakindel(paev)) kv.insertAdjacentHTML("beforeend", ` <span class="ebakindel-markus">Nii kaugele ette on ilmaprognoos ebakindel.</span>`);
+  kv.querySelectorAll("button[data-reziim]").forEach((b) => (b.onclick = () => valiReziim(b.dataset.reziim)));
+}
+
+// no forest anywhere in Estonia has mushroom time on day d (Aeg below the lowest drawn step):
+// before or after the season. The cell's Aeg is a mix of these indices, so their maximum bounds it.
+function hooaegVaba(d) {
+  const { vilj, aeg } = olek, piir = olek.meta.astmed.aeg.at(-1);
+  const P = vilj.ilmapunktid.length, K = vilj.klassid.length, Fn = vilj.valjad.length, fi = F("indeks");
+  for (let p = 0; p < P; p++) for (let j = 0; j < K; j++) if (aeg[((d * P + p) * K + j) * Fn + fi] / 255 >= piir) return false;
+  return true;
+}
+
+// forecast days more than 5 days after the last measured or analysed day
+function ebakindel(d) {
+  const v = olek.vilj;
+  if (v.paeva_allikas[d] !== "prognoos") return false;
+  const esimene = v.paeva_allikas.indexOf("prognoos");
+  return d - esimene >= 5;
 }
 
 // why is the day poor: the weakest weather effect of the last weeks (not today's weather) at
@@ -830,12 +930,13 @@ function tegurid(r) {
     puuliik: puud(er?.koosseis),
     vanus: vanus == null ? "vanus teadmata" : `${vanus} a – ${vanus < 15 ? "liiga noor" : vanus < 40 ? "noor, seeneniidistik alles kujuneb" : vanus <= 120 ? "parim vanus" : "vana puistu"}`,
     okotoon: soo < 20 ? "soo või turvasmulla sees" : soo <= 200 ? `soo/raba ${soo} m kaugusel – õhuniiskus püsib` : soo >= 2550 ? "soid lähedal ei ole" : `lähim soo ${soo} m kaugusel`,
-    valgus: `võrastik katab ${katvus}%${katvus < 15 ? " – lage või raiesmik" : katvus < 40 ? " – hõre" : ""}`,
+    valgus: `puud katavad ${katvus}% maast${katvus < 15 ? " – lage või raiesmik, peremeespuid pole" : katvus < 40 ? " – hõre puistu" : " – mets on olemas"}`,
     kasvukoht: er?.kasvukoht ? `${er.kasvukoht} kasvukoht` : "kasvukoht teadmata",
-    muld: mu || "mullakaardil andmed puuduvad",
+    // the soil map's code ("AG · …") means nothing to a picker: keep the words
+    muld: mu ? mu.replace(/^\S{1,8} · /, "") : "mullakaardil andmed puuduvad",
     mikroniiskus: twi < 6.5 ? "kõrgem, kuivem koht (seljak)" : twi < 7.3 ? "kergelt kuiv koht" : twi <= 10 ? "parasniiske koht" : twi <= 11 ? "niiskem nõlvajalam" : "lohk või kraav, märg",
     sidusus: `${mets}% 300 m ümbrusest on mets${mets < 50 ? " – väike tukk, kuivab kiiresti" : ""}`,
-    tihedus: katvus > 80 ? `väga tihe (${katvus}%), maapinnale jõuab vähe valgust` : "parajalt valgust",
+    tihedus: katvus > 80 ? `võra väga tihe (${katvus}%), maapinnale jõuab vähe valgust` : "parajalt valgust",
   };
   // multipliers (0..1, limiting) and forest points (each worth at most its weight x 100)
   const astmed = window.HYYF.juhend.piiravad;
@@ -1032,8 +1133,9 @@ function astmeAsend(x, piirid) {
   const k = Math.max(0, lo.findLastIndex((a) => x >= a));
   return [(k + Math.min(1, (Math.min(x, 1) - lo[k]) / (hi[k] - lo[k]))) / lo.length, k];
 }
+const ASTME_VARV = ["#e4e7e2", "#c3d6c9", "#8fb39c", "#4f8064", "#1f4d3a"];
 function astmeriba(x, piirid) {
-  const varv = ["var(--pind-3)", ...VARV.slice(1).reverse()];
+  const varv = ASTME_VARV.slice(-(piirid.length + 1));
   const [asend, k] = astmeAsend(x, piirid);
   const segs = varv.slice(0, piirid.length + 1).map((c, kk) => `<span class="aste-seg${kk > k ? " tuhm" : ""}" style="background:${c}"></span>`).join("");
   return `<div class="astmeriba"><div class="aste-segmendid">${segs}<span class="aste-marker" style="left:${asend * 100}%"></span></div></div>`;
@@ -1083,7 +1185,7 @@ function graafik(r, d, p, j) {
 
 // forest waterfall: the forest points build up to 100 category by category (grey = points this
 // place does not get), then each multiplier cuts the total down to Koht
-const KOSK_NIMI = { valgus: "Valgus" };
+const KOSK_NIMI = {};
 function kosk(r, koht) {
   const { kordajad, punktid } = tegurid(r);
   const W = 320, L = 112, R = W - 44, rida = 19, sx = (v) => L + v / 100 * (R - L);
@@ -1102,7 +1204,7 @@ function kosk(r, koht) {
   // the map uses the 100 m neighbourhood mean of whole scores, the rows above are neighbourhood
   // means of each factor: the two differ a little
   if (Math.abs(v - koht * 100) >= 1.5) read.push({ nimi: "100 m ümbrus", a: Math.min(v, koht * 100), b: Math.max(v, koht * 100), tekst: (koht * 100 > v ? "+" : "−") + pk(Math.abs(koht * 100 - v)), liik: "u" });
-  read.push({ nimi: "Koht", a: 0, b: koht * 100, tekst: pk(koht * 100), liik: "s" });
+  read.push({ nimi: "Metsa hinne", a: 0, b: koht * 100, tekst: pk(koht * 100), liik: "s", lopp: true });
   const H = read.length * rida + 22;
   const A = olek.meta.astmed.koht;
   const piirid = A.map((t) => `<line x1="${sx(t * 100)}" x2="${sx(t * 100)}" y1="2" y2="${H - 18}" class="k-piir"/>`).join("");
@@ -1111,7 +1213,7 @@ function kosk(r, koht) {
     let bar = "";
     if (r.liik === "p") bar = `<rect x="${sx(r.b)}" y="${y}" width="${Math.max(0, sx(r.c) - sx(r.b))}" height="${h}" class="k-kadu"/><rect x="${sx(r.a)}" y="${y}" width="${Math.max(0, sx(r.b) - sx(r.a))}" height="${h}" class="k-pluss"/>`;
     else if (r.liik === "k" || r.liik === "u") bar = `<rect x="${sx(r.a)}" y="${y}" width="${Math.max(0.5, sx(r.b) - sx(r.a))}" height="${h}" class="k-miinus"/>`;
-    else bar = `<rect x="${sx(0)}" y="${y}" width="${sx(r.b) - sx(0)}" height="${h}" class="${r.nimi === "Koht" ? "k-koht" : "k-summa"}"/>`;
+    else bar = `<rect x="${sx(0)}" y="${y}" width="${sx(r.b) - sx(0)}" height="${h}" class="${r.lopp ? "k-koht" : "k-summa"}"/>`;
     // connector to the next row at the running total
     const jargmine = read[k + 1], ots = r.liik === "k" ? r.a : r.liik === "u" ? koht * 100 : r.b;
     const sild = jargmine
@@ -1122,7 +1224,7 @@ function kosk(r, koht) {
   }).join("");
   const telg = [0, 25, 50, 75, 100].map((t) => `<text x="${sx(t)}" y="${H - 4}" class="g-silt" text-anchor="middle">${t}</text>`).join("");
   return `<svg class="g k-kosk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kuidas metsa hinne kokku tuleb">${piirid}${ridu}${telg}</svg>
-  <div class="g-legend"><span><i class="k-l-pluss"></i>saadud punktid</span><span><i class="k-l-kadu"></i>jääb saamata</span><span><i class="k-l-miinus"></i>kordaja võtab maha</span><span><i class="k-l-piir"></i>klassipiirid</span></div>`;
+  <div class="g-legend"><span><i class="k-l-pluss"></i>saadud punktid</span><span><i class="k-l-kadu"></i>jääb saamata</span><span><i class="k-l-miinus"></i>võtab maha</span><span><i class="k-l-piir"></i>metsa astmete piirid</span></div>`;
 }
 
 // mushroom time: the four weather effects as bars (grey = what is missing), then the resulting
@@ -1172,7 +1274,10 @@ async function naitaSelgitust(lnglat) {
   let lopp = d;
   while (lopp < v.kuupaevad.length - 1 && lopp - d < 10 && v.kuupaevad[lopp + 1].slice(0, 4) === v.kuupaevad[d].slice(0, 4)) lopp++;
   const muutus = hinnang(r, lopp)[1] - aegV;
-  const suund = lopp === d ? "" : muutus > 0.08 ? "Prognoosi järgi seeni lisandub." : muutus < -0.08 ? "Prognoosi järgi seeni jääb vähemaks." : "Prognoosi järgi jääb seeni umbes sama palju.";
+  // a past day looks ahead at measured weather, not at a forecast
+  const ees = v.paeva_allikas[lopp] === "prognoos" ? "Prognoosi järgi" : `Järgmise ${lopp - d} päeva jooksul`;
+  const suund = lopp === d ? "" : muutus > 0.08 ? `${ees} seeni lisandub.` : muutus < -0.08 ? `${ees} jääb seeni vähemaks.` : `${ees} jääb seeni umbes sama palju.`;
+  const paevaNimi = v.kuupaevad[d] === v.tana ? "Täna" : `${+v.kuupaevad[d].slice(8)}. ${KUU[+v.kuupaevad[d].slice(5, 7) - 1]}`;
   const kuupaev = (k) => {
     const x = new Date(v.kuupaevad[d] + "T12:00");
     x.setDate(x.getDate() + k);
@@ -1180,8 +1285,8 @@ async function naitaSelgitust(lnglat) {
   };
   const tekib = aeg.read.every((r) => r.v >= 0.4);
   const korjatav = aeg.kypseb != null && tekib
-    ? `Täna alanud seened on korjatavad umbes <b>${kuupaev(aeg.kypseb)}</b>.`
-    : aeg.kypseb == null ? "Liiga jahe – uued seened ei jõua enam küpseda." : `Täna uusi seeni peaaegu ei teki (${aeg.read.filter((r) => r.v < 0.4).map((r) => r.sona).join(", ")}).`;
+    ? `${paevaNimi} alanud seened on korjatavad umbes <b>${kuupaev(aeg.kypseb)}</b>.`
+    : aeg.kypseb == null ? "Liiga jahe – uued seened ei jõua enam küpseda." : `${paevaNimi === "Täna" ? "Täna" : paevaNimi + " –"} uusi seeni peaaegu ei teki (${aeg.read.filter((r) => r.v < 0.4).map((r) => r.sona).join(", ")}).`;
 
   const VAATED = { ylevaade: "Ülevaade", seened: "Seened ja ilm", arvutus: "Arvutus" };
   const vaade = VAATED[olek.kaardiVaade] && (tana || olek.kaardiVaade !== "seened") ? olek.kaardiVaade : "ylevaade";
@@ -1233,9 +1338,14 @@ async function naitaSelgitust(lnglat) {
   silt.className = "otsus-silt";
   silt.style.background = kl >= 0 ? KLASSID[olek.reziim][kl][1] : "";
   silt.style.color = kl >= 0 ? tekstVarv(KLASSID[olek.reziim][kl][1]) : "";
-  // the score: forest x mushroom time (forest only in "Head metsad" mode), shown next to the label
-  const skoor = document.getElementById("sahtel-hinne");
-  skoor.innerHTML = `<span class="hinne-arv">${hinne(tana ? koht * Math.min(1, aegV) : koht)}</span><span class="hinne-silt">hinne</span>`;
+  silt.style.boxShadow = kl >= 0 ? `inset 0 0 0 1.5px ${KLASSID[olek.reziim][kl][3]}` : "";
+  // the class is the answer; under it the two steps it comes from, and the score (forest x
+  // mushroom time) as a small number, so it cannot read as a verdict of its own
+  const mSona = kAste >= 0 ? ASTE_KOHT[kAste] : "nõrk", aSona = aAste >= 0 ? ASTE_AEG[aAste] : "seeni pole";
+  const suur = (s) => s[0].toUpperCase() + s.slice(1);
+  document.getElementById("sahtel-miks").innerHTML = tana
+    ? `${suur(mSona)} mets × seeneaeg ${aSona}<span class="miks-hinne">Hinne ${hinne(koht * Math.min(1, aegV))}/100</span>`
+    : `${suur(mSona)} mets<span class="miks-hinne">Metsa hinne ${hinne(koht)}/100</span>`;
   const sisu = document.getElementById("selgitus");
   sisu.innerHTML = html;
   sisu.scrollTop = 0;
@@ -1249,10 +1359,25 @@ async function naitaSelgitust(lnglat) {
     try { localStorage.setItem("hyyf-kaardivaade", olek.kaardiVaade); } catch (e) { /* private mode */ }
     naitaSelgitust(lnglat);
   });
-  document.getElementById("sahtel").hidden = false;
+  const sahtel = document.getElementById("sahtel");
+  const oliLahti = !sahtel.hidden;
+  sahtel.hidden = false;
+  document.body.classList.add("sahtel-lahti");
+  if (!oliLahti) sahtel.classList.remove("suur");
   const tapp = document.createElement("div");
   tapp.className = "tapp";
+  tapp.setAttribute("aria-hidden", "true");
   olek.tapp = new maplibregl.Marker({ element: tapp }).setLngLat(lnglat).addTo(map);
+  if (!oliLahti) naitaPunkti(lnglat);
+}
+
+// the clicked spot stays in sight: above the sheet on phones, left of the drawer on wide screens
+function naitaPunkti(lnglat) {
+  const pt = map.project(lnglat), s = document.getElementById("sahtel").getBoundingClientRect();
+  const telefon = innerWidth <= 760;
+  if (telefon ? pt.y < s.top - 40 : pt.x < s.left - 40) return;
+  const sihtX = telefon ? innerWidth / 2 : s.left / 2, sihtY = telefon ? s.top / 2 + 20 : innerHeight / 2;
+  map.panBy([pt.x - sihtX, pt.y - sihtY], { duration: 350 });
 }
 
 // WGS84 coordinates of the clicked spot, ready to paste into a map app or a phone's navigator
@@ -1260,8 +1385,11 @@ function naitaKoordinaadid(lnglat) {
   const lng = lnglat[0] ?? lnglat.lng, lat = lnglat[1] ?? lnglat.lat;
   const tekst = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   const koht = document.getElementById("sahtel-koord");
+  // the route opens in the phone's map app (Google Maps' universal link works on Android and iOS)
+  const tee = `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(5)},${lng.toFixed(5)}`;
   koht.innerHTML = `<span>${tekst}</span><button class="kopeeri" title="Kopeeri koordinaadid" aria-label="Kopeeri koordinaadid">
-    <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Kopeeri</span></button>`;
+    <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Kopeeri</span></button>
+    <a class="kopeeri" href="${tee}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M4 11l16-7-7 16-2-7z"/></svg><span>Teekond</span></a>`;
   const nupp = koht.querySelector("button");
   nupp.onclick = async () => {
     try { await navigator.clipboard.writeText(tekst); }
@@ -1280,6 +1408,28 @@ function peidaSelgitus() {
   if (olek.tapp) olek.tapp.remove();
   olek.tapp = null;
   document.getElementById("sahtel").hidden = true;
+  document.body.classList.remove("sahtel-lahti");
+}
+
+// phones: the sheet opens at half height (the spot stays visible); the handle or a swipe makes it
+// tall, a swipe down makes it small again or closes it
+{
+  const sahtel = document.getElementById("sahtel"), sang = document.getElementById("sahtel-sang");
+  let y0 = null, lohistati = false;
+  sang.onclick = () => { if (!lohistati) sahtel.classList.toggle("suur"); lohistati = false; };
+  const pea = sahtel.querySelector(".sahtel-pea");
+  for (const el of [sang, pea]) {
+    el.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" && !e.target.closest("button:not(.sahtel-sang)")) y0 = e.clientY; });
+  }
+  addEventListener("pointerup", (e) => {
+    if (y0 === null) return;
+    const dy = e.clientY - y0;
+    y0 = null;
+    lohistati = Math.abs(dy) > 40;
+    if (dy < -40) sahtel.classList.add("suur");
+    else if (dy > 60) { if (sahtel.classList.contains("suur")) sahtel.classList.remove("suur"); else peidaSelgitus(); }
+  });
+  addEventListener("pointercancel", () => (y0 = null));
 }
 
 // ---------- guide (built from the model's own parameters in window.HYYF.juhend) ----------
@@ -1319,8 +1469,8 @@ function giidHtml() {
     const c = SUMMA_KLASS[ki + ai] ?? -1;
     return c >= 0 ? `<td style="background:${KLASSID.tana[c][1]};box-shadow:inset 0 0 0 1.5px ${KLASSID.tana[c][3]};color:${tekstVarv(KLASSID.tana[c][1])}">${KLASSID.tana[c][0]}</td>` : `<td class="tyhi">–</td>`;
   };
-  const maatriks = `<table class="maatriks"><thead><tr><th>Mets ↓ · Seeneaeg →</th>${ASTE_AEG.map((n, ai) => `<th>${n}<br><small>Aeg ${Math.round(AST.aeg[ai] * 100)}%+</small></th>`).join("")}</tr></thead>
-    <tbody>${ASTE_KOHT.map((n, ki) => `<tr><th>${n}<br><small>Koht ${Math.round(AST.koht[ki] * 100)}+</small></th>${ASTE_AEG.map((_, ai) => lahter(ki, ai)).join("")}</tr>`).join("")}</tbody></table>`;
+  const maatriks = `<table class="maatriks"><thead><tr><th>Mets ↓ · Seeneaeg →</th>${ASTE_AEG.map((n, ai) => `<th>${n}<br><small>${Math.round(AST.aeg[ai] * 100)}%+</small></th>`).join("")}</tr></thead>
+    <tbody>${ASTE_KOHT.map((n, ki) => `<tr><th>${n}<br><small>${Math.round(AST.koht[ki] * 100)}+</small></th>${ASTE_AEG.map((_, ai) => lahter(ki, ai)).join("")}</tr>`).join("")}</tbody></table>`;
   const max = Object.fromEntries(Object.entries(J.kaalud).map(([n, w]) => [n, Math.round(w * 100)]));
   const p = (n) => (y) => pk(y / 100 * max[n]);            // score 0..100 -> points of category n
   const x = (y) => kord(y / 100);                          // score 0..100 -> multiplier
@@ -1345,11 +1495,17 @@ function giidHtml() {
   const nKoht = nSumma / 100 * nKord, nAeg = 0.6;
 
   return `
+  <ul class="giid-loend giid-esimene">
+    <li>Värvilised alad on metsad, kus kukeseeni tasub otsida: <b>hüüfiline</b> (roheline) on parim, siis <b>väga hea</b> (kollane) ja <b>hea</b> (oranž).</li>
+    <li>Numbrid kaardil on nähtava ala parimad kohad. Vajuta metsale või numbrile – selgitus ütleb, miks see koht on hea.</li>
+    <li>All ribal vali päev: täna ja kümme päeva prognoosi. Kalendrist saab vaadata ka möödunud päevi ja „Häid metsi“ – metsa ilma ilmata.</li>
+  </ul>
+  <h3>Kuidas hinne tekib</h3>
   <div class="valemikast">
-    <div><span class="vk">Metsa punktid</span> <small>0–100</small> × <span class="vk">Kordajad</span> <small>0–1</small> = <span class="vk">Koht</span></div>
-    <div><span class="vk">Koht</span> × <span class="vk">Aeg</span> <small>0–100%</small> = <span class="vk hinne">Hinne</span></div>
+    <div><span class="vk">Metsa punktid</span> <small>0–100</small> × <span class="vk">Kordajad</span> <small>0–1</small> = <span class="vk">Metsa hinne</span></div>
+    <div><span class="vk">Metsa hinne</span> × <span class="vk">Seeneaeg</span> <small>0–100%</small> = <span class="vk hinne">Hinne</span></div>
   </div>
-  <p><b>Kaardi värv</b> tuleb kahest astmest: kui hea on mets ja kui hea on seeneaeg. Nii ei muuda väike päevane kõikumine värvi – värv jääb samaks, kuni seeneaeg päriselt muutub. Klasse on kolm: <b>hea</b> (punakas), <b>väga hea</b> (kollane) ja parim, <b>hüüfiline</b> (roheline) – see vajab ühes neist ülimat ja teises vähemalt järgmist astet.</p>
+  <p><b>Kaardi värv</b> tuleb kahest astmest: kui hea on mets ja kui hea on seeneaeg. Nii ei muuda väike päevane kõikumine värvi – värv jääb samaks, kuni seeneaeg päriselt muutub. Klasse on kolm: <b>hea</b> (oranž), <b>väga hea</b> (kollane) ja parim, <b>hüüfiline</b> (roheline) – see vajab ühes neist ülimat ja teises vähemalt järgmist astet.</p>
   ${maatriks}
   <p class="vaike">„Head metsad“ režiimis on värv ainult metsa järgi: see klass, mis metsal oleks parima seeneajaga – hüüfiline mets (metsa aste suurepärane või väga hea), väga hea mets (hea) ja hea mets (keskmine).</p>
   ${osa("Mille järgi läved on valitud", laved())}
@@ -1369,17 +1525,17 @@ function giidHtml() {
   ${osa(`Maastiku niiskus – kuni ${max.mikroniiskus} p`, `${tabel(kover(J.twi, "", p("mikroniiskus")), ["märgumisindeks (TWI)", "punkte"])}<p class="vaike">TWI näitab kõrgusmudeli järgi, kuhu vesi koguneb: väike = seljak, kuivab kiiresti; suur = lohk või kraav, seisev vesi lämmatab seeneniidistiku. Parim on parasniiske nõlv.</p>`)}
   ${osa(`Soo serv (ökotoon) – kuni ${max.okotoon} p`, `${tabel(kover(J.okotoon, " m", p("okotoon")), ["kaugus soost/rabast", "punkte"])}<p class="vaike">Mineraalmullal mets soo või raba lähedal: puu juured saavad hapnikku, soo hoiab öise udu ja õhuniiskuse – seened ei kuiva.</p>`)}
   ${osa(`Metsamassiiv – kuni ${max.sidusus} p`, `${tabel(kover(J.sidusus, "%", p("sidusus")), [`metsa osakaal ${J.sidusus_raadius} m ümbruses`, "punkte"])}<p class="vaike">Suur katkematu mets hoiab mikrokliimat; väike tukk põllu või tee ääres kuivab kiiresti.</p>`)}
-  ${osa(`Võra tihedus – kuni ${max.tihedus} p`, `${tabel(kover(J.tihedus, "%", p("tihedus")), ["võrastiku katvus", "punkte"])}<p class="vaike">Kõige parem on täpiline valgus. Kottpime kuusik saab vähem.</p>`)}
+  ${osa(`Valgus maapinnal – kuni ${max.tihedus} p`, `${tabel(kover(J.tihedus, "%", p("tihedus")), ["võrastiku katvus", "punkte"])}<p class="vaike">Kõige parem on täpiline valgus. Kottpime kuusik saab vähem.</p>`)}
 
   <h3>2. Kordajad – korrutavad metsa punkte</h3>
   <p>Kukeseen elab ainult koos elava puuga. Kordaja ×1,00 ei muuda midagi, ×0,50 poolitab, ×0 nullib – olgu muld kui tahes hea.</p>
   ${osa("Puuliigid", `${tabel(J.puuliik.map(([n, y]) => [`puhas ${n}`, x(100 * (y / 100) ** J.piiravad.puuliik)]), ["puistu", "kordaja"])}
     <p class="vaike"><b>Parim on männi enamusega segamets</b>, kus kasvab hajusalt kuuske või kaske (×1,00): kui kaks sobivat liiki on kumbki vähemalt ${J.segu_min}%, tuleb boonus. Liigid kaalutakse osakaaluga; alumine rinne läheb arvesse ${Math.round(J.teine_rinne * 100)}% kaaluga.</p>`)}
   ${osa("Puistu vanus", `${tabel(kover(J.vanus, " a", x), ["vanus", "kordaja"])}<p class="vaike">Noored puud kulutavad süsiniku oma kasvule; seeneniidistik vajab aastakümneid, et muutuda viljakaks.</p>`)}
-  ${osa("Valgus (võrastik olemas)", `${tabel(kover(J.valgus, "%", x), ["võrastiku katvus", "kordaja"])}<p class="vaike">Katvus = kui suur osa maast on üle 5 m kõrguste puude all (lidar). Raiesmik ja lage maa ≈ 0.</p>`)}
+  ${osa("Puud olemas", `${tabel(kover(J.valgus, "%", x), ["võrastiku katvus", "kordaja"])}<p class="vaike">Katvus = kui suur osa maast on üle 5 m kõrguste puude all (lidar). Raiesmik ja lage maa ≈ 0.</p>`)}
 
-  <h3>3. Aeg – kui palju seeni praegu metsas on</h3>
-  <p>Aeg (0–100%) tuleb ilmast. Uued seened tekivad, kui kolm tingimust on korraga täidetud; korjatavaks saavad nad 1–3 nädala pärast ja püsivad umbes kaks nädalat.</p>
+  <h3>3. Seeneaeg – kui palju seeni praegu metsas on</h3>
+  <p>Seeneaeg (0–100%) tuleb ilmast. Uued seened tekivad, kui kolm tingimust on korraga täidetud; korjatavaks saavad nad 1–3 nädala pärast ja püsivad umbes kaks nädalat.</p>
   ${osa("Mulla niiskus", `<p>Iga päev arvutatakse mulla veevaru: vihm miinus aurumine. Sama vihm mõjub eri metsades erinevalt, sest „veeämber“ on eri suurusega: ${Object.values(A.reziim).map((r) => `${r.nimi} ${r.kp} mm`).join(", ")}.</p>${tabel(kover(A.niiskus.map(([xx, y]) => [Math.round(xx * 100), y]), "%", (y) => y + "%"), ["veevaru täidetus", "tingimus täidetud"])}`)}
   ${osa("Hooaeg", `<p>Hooaja valmidus ütleb, kas seeneniidistik on valmis vilju kandma. Kraadipäevad (päeva keskmise temperatuuri osa üle ${nr(A.kp_alus)} °C, kokku alates 1. jaanuarist) määravad ainult <b>hooaja alguse</b>: enne ~${A.hooaeg_kp[1][0]} kraadipäeva (juuni lõpp) seeni ei teki, ~${A.hooaeg_kp.at(-1)[0]} juures (juuli keskpaik) on hooaeg täies jõus ja edasi soojus enam ei kogune. Teine pool on 6–13 nädala tagune niiskus: kuiva kevad-suvega jääb seeneniidistik nõrgemaks.</p>${tabel(kover(A.hooaeg_kp, "", (y) => y + "%"), ["kraadipäevi", "tingimus täidetud"])}`)}
   ${osa("Soojus", `${tabel(kover(A.algus_temp, " °C", (y) => y + "%"), [`õhu temperatuur (${A.algus_temp_aken} p keskmine)`, "tingimus täidetud"])}${tabel(kover(A.mulla_temp, " °C", (y) => y + "%"), ["mulla temperatuur", "tingimus täidetud"])}<p class="vaike">Arvesse läheb mitme päeva keskmine, mitte üks päev. Mulla soojus sõltub metsast: ${Object.values(A.reziim).map((r) => `${r.nimi} ${r.mulla_aken} p keskmine${r.soojus ? `, ${r.soojus > 0 ? "+" : "−"}${nr(Math.abs(r.soojus * 10))} °C iga 10 °C õhusooja kohta üle ${nr(A.soojus_alus)} °C` : ""}`).join("; ")}. Kuiv liivamännik soojeneb päikese käes kiiresti ja hooaeg algab seal varem; märg ja varjuline mets soojeneb aeglaselt. Sügisel jaheneva mullaga uusi seeni enam ei teki – nii lõpeb hooaeg.</p>`)}
@@ -1392,8 +1548,8 @@ function giidHtml() {
       ${Object.entries(n2).map(([nn, v]) => `<tr><td>${TEGUR_NIMI[nn]}</td><td>${pk(v)}/${max[nn]}</td></tr>`).join("")}
       <tr class="summa"><td>Metsa punktid</td><td>${pk(nSumma)}/100</td></tr>
       <tr><td>Kordajad: puud ${kord(nPuu)} · vanus ×1,00 · valgus ×1,00</td><td>${kord(nKord)}</td></tr>
-      <tr class="summa"><td>Koht = ${pk(nSumma)} × ${kord(nKord).slice(1)}</td><td>${hinne(nKoht)}</td></tr>
-      <tr><td>Aeg (hea seeneaeg)</td><td>${hinne(nAeg)}%</td></tr>
+      <tr class="summa"><td>Metsa hinne = ${pk(nSumma)} × ${kord(nKord).slice(1)}</td><td>${hinne(nKoht)}</td></tr>
+      <tr><td>Seeneaeg (hea)</td><td>${hinne(nAeg)}%</td></tr>
       <tr class="summa"><td>Hinne = ${hinne(nKoht)} × ${nr(nAeg)}</td><td>${hinne(nKoht * nAeg)}</td></tr>
     </tbody></table>
   </div>
@@ -1422,9 +1578,9 @@ function laved() {
   const pr = (a, b) => `${Math.round(a / b * 100)}%`;
   const ay = [...aastad].sort();
   return `<p><b>Läved ei ole mõõdetud tõenäosused.</b> Mudelit pole veel piisavalt leidudega kontrollitud, et öelda „hüüfiline = nii mitu protsenti tõenäosusega seeni“. Läved on valitud nii, et kaart saadaks inimesed vähestesse, tõeliselt headesse kohtadesse.</p>
-    ${tabel(ASTE_KOHT.map((n, j) => [`Mets ${n} (Koht ${Math.round(A.koht[j] * 100)}+)`, `parim ${pr(mets[j], rakke)}`]), ["metsa aste", "osa kaardi metsast"])}
+    ${tabel(ASTE_KOHT.map((n, j) => [`Mets ${n} (metsa hinne ${Math.round(A.koht[j] * 100)}+)`, `parim ${pr(mets[j], rakke)}`]), ["metsa aste", "osa kaardi metsast"])}
     <p class="vaike">Metsa astmed on seatud testala metsa jaotuse järgi, siin kogu Eesti metsa kohta: „${ASTE_KOHT[0]}“ on ainult parim ${pr(mets[0], rakke)}, „${ASTE_KOHT[1]}“ parim ${pr(mets[1], rakke)}.</p>
-    ${tabel(ASTE_AEG.map((n, jj) => [`Seeneaeg ${n} (Aeg ${Math.round(A.aeg[jj] * 100)}%+)`, pr(aeg[jj], paevi)]), ["seeneaja aste", `osa juuli–septembri päevadest ${ay[0]}–${ay.at(-1)}`])}
+    ${tabel(ASTE_AEG.map((n, jj) => [`Seeneaeg ${n} (${Math.round(A.aeg[jj] * 100)}%+)`, pr(aeg[jj], paevi)]), ["seeneaja aste", `osa juuli–septembri päevadest ${ay[0]}–${ay.at(-1)}`])}
     <p class="vaike">Seeneaja indeks on skaleeritud nii, et tavalise hea hooaja tipp on umbes 75%. „Väga hea“ (70%+) on hea hooaja tipp, „hea“ (50%+) umbes kaks kolmandikku sellest.</p>
     <p class="vaike">Päris tõenäosuseks saab hinde muuta alles siis, kui leide ja tühje käike on palju – siis saab kontrollida, kui tihti tumedal alal tegelikult seeni leitakse.</p>`;
 }
@@ -1470,7 +1626,7 @@ function andmedHtml() {
 }
 
 // the guide has two pages: how the score is made, and the data it is made of
-const GIID_LEHED = { hinne: "Kuidas hinne tekib", andmed: "Andmed ja allikad" };
+const GIID_LEHED = { hinne: "Kuidas kaarti lugeda", andmed: "Andmed ja allikad" };
 function avaGiid(leht = olek.giidLeht || "hinne") {
   olek.giidLeht = GIID_LEHED[leht] ? leht : "hinne";
   const sisu = document.getElementById("giid-sisu");
@@ -1547,86 +1703,166 @@ function valiKuupaev(i) {
   joonista();
 }
 
-const map = new maplibregl.Map({ container: "kaart", style: ALUS_STIIL, center: [27.147, 58.197], zoom: 11.5, maxZoom: 17,
-                                  attributionControl: { compact: true } });
+// "tana" (mushroom time on a day) or "koht" (good forests): the calendar menu, the summary's links
+function valiReziim(r) {
+  const muutus = r !== olek.reziim;
+  olek.reziim = r;
+  lulitaKiht(true);
+  suleKalender();
+  if (muutus) { peidaSelgitus(); if (olek.vilj) joonista(); }
+}
+
+const map = new maplibregl.Map({ container: "kaart", style: ALUS_STIIL, center: [25.0, 58.6], zoom: 6.5, maxZoom: 17,
+  attributionControl: { compact: true },
+  // MapLibre's own buttons speak Estonian too
+  locale: { "NavigationControl.ZoomIn": "Suumi sisse", "NavigationControl.ZoomOut": "Suumi välja",
+    "NavigationControl.ResetBearing": "Põhi üles", "GeolocateControl.FindMyLocation": "Näita minu asukohta",
+    "GeolocateControl.LocationNotAvailable": "Asukoht pole saadaval", "AttributionControl.ToggleAttribution": "Andmete allikad",
+    "AttributionControl.MapFeedback": "Tagasiside kaardi kohta", "Map.Title": "Kaart", "Marker.Title": "Kaardimärk",
+    "Popup.Close": "Sulge", "ScaleControl.Meters": "m", "ScaleControl.Kilometers": "km",
+    "FullscreenControl.Enter": "Täisekraan", "FullscreenControl.Exit": "Välju täisekraanist" } });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "bottom-right");
+map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false, fitBoundsOptions: { maxZoom: 13 } }), "bottom-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 // attribution starts collapsed to its (i) button, so it does not cover the map on phones
-map.once("load", () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
+const kitsasAllikad = () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+map.once("style.load", kitsasAllikad);
+map.once("load", kitsasAllikad);
 
-// keep the study area clear of the floating cards
+// the map's own buttons and the scale sit just above the panel, whatever its height
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--paneel", `${Math.round(e.target.getBoundingClientRect().height)}px`))
+  .observe(document.getElementById("ajatelg"));
+
+// keep Estonia clear of the floating cards
 function vaba() {
   const telefon = innerWidth <= 760;
-  return telefon ? { top: 70, right: 20, bottom: 220, left: 20 } : { top: 80, right: 300, bottom: 200, left: 40 };
+  return telefon ? { top: 70, right: 20, bottom: 230, left: 20 } : { top: 80, right: 60, bottom: 200, left: 60 };
+}
+
+// the view, the day and the mode live in the address (#zoom/lat/lon/date/mode): a reload, a shared
+// link or switching apps in the forest keeps the place
+function loeAadress() {
+  const [z, lat, lon, kp, r] = location.hash.slice(1).split("/");
+  if (!(+z > 0 && +lat && +lon)) return null;
+  return { z: +z, lat: +lat, lon: +lon, kp, reziim: r === "metsad" ? "koht" : r === "seeneaeg" ? "tana" : null };
+}
+let aadressiTaimer;
+function kirjutaAadress() {
+  clearTimeout(aadressiTaimer);
+  aadressiTaimer = setTimeout(() => {
+    if (!olek.vilj) return;
+    const c = map.getCenter();
+    const h = `#${map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}/${olek.vilj.kuupaevad[olek.paev]}/${olek.reziim === "koht" ? "metsad" : "seeneaeg"}`;
+    if (h !== location.hash) history.replaceState(null, "", h);
+  }, 300);
 }
 
 // data of all of Estonia from andmed/eesti (from disk as their .js copies); only wait for the
 // style, not for all basemap tiles ("load")
-map.once("style.load", async () => {
-  lisaAluskaardid();
-  lisaPiirjooneKihid();
+async function alusta() {
   const kv = document.getElementById("kokkuvote");
+  kv.textContent = "Laen andmeid…";
+  laadimine("Laen kaarti…");
   try {
-    kv.textContent = "Laen andmeid…";
     await laeEesti();
   } catch (e) {
-    kv.textContent = `Andmeid ei saanud laadida (${e.message}).`;
+    console.warn(e);
+    laadimine(null);
+    kv.innerHTML = `<b>Kaardi andmeid ei saanud laadida.</b> Kontrolli internetiühendust. <button type="button" class="tekstinupp">Proovi uuesti</button>`;
+    kv.querySelector("button").onclick = alusta;
     return;
   }
-  const kp = document.getElementById("kuupaev");
-  kp.min = olek.vilj.kuupaevad[0];
-  kp.max = olek.vilj.kuupaevad.at(-1);
-  const m = olek.meta;
-  map.fitBounds([m.nurgad[3], m.nurgad[1]], { padding: vaba(), duration: 0 });
-  // open on today if the data covers it, otherwise on the last measured day
-  const tana = olek.vilj.kuupaevad.indexOf(olek.vilj.tana);
-  const viimaneMoot = olek.vilj.paeva_allikas.lastIndexOf("analuus");
-  valiKuupaev(tana >= 0 ? tana : Math.max(viimaneMoot, olek.vilj.kuupaevad.length - 4));
+  laadimine(null);
+  const v = olek.vilj, aadress = loeAadress();
+  const tana = v.kuupaevad.indexOf(v.tana);
+  const viimaneMoot = v.paeva_allikas.lastIndexOf("analuus");
+  // open on today if the data covers it, otherwise on the last measured day (or the day in the address)
+  let paev = tana >= 0 ? tana : Math.max(viimaneMoot, v.kuupaevad.length - 4);
+  if (aadress?.kp && v.kuupaevad.includes(aadress.kp)) paev = v.kuupaevad.indexOf(aadress.kp);
+  if (aadress) map.jumpTo({ center: [aadress.lon, aadress.lat], zoom: aadress.z });
+  else map.fitBounds([olek.meta.nurgad[3], olek.meta.nurgad[1]], { padding: vaba(), duration: 0 });
+  // out of season an empty map helps no one: open on the good forests instead (said in the summary)
+  olek.reziim = aadress?.reziim || (hooaegVaba(paev) ? "koht" : "tana");
+  valiKuupaev(paev);
+}
+map.once("style.load", () => {
+  lisaAluskaardid();
+  lisaPiirjooneKihid();
+  alusta();
 });
 
+// small note over the map while data loads (null hides it)
+function laadimine(tekst, uuesti = false) {
+  const el = document.getElementById("laadimine");
+  el.hidden = !tekst;
+  el.classList.toggle("viga", uuesti);
+  if (!tekst) return;
+  el.textContent = tekst;
+  if (uuesti) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "tekstinupp"; b.textContent = "Proovi uuesti";
+    b.onclick = () => { laadimine("Laen metsi…"); uuendaKaart(); };
+    el.append(" ", b);
+  }
+}
+
 // the view decides the sheets, the summary and the best spots
-map.on("moveend", () => olek.versioon && uuendaKaart());
+map.on("moveend", () => { if (olek.versioon) { uuendaKaart(); kirjutaAadress(); } });
 map.on("mousemove", (e) => {
   if (!olek.vilj) return;
   map.getCanvas().style.cursor = rakkNahtav(e.lngLat.lng, e.lngLat.lat) ? "pointer" : "";
 });
 map.on("click", (e) => olek.vilj && naitaSelgitust(e.lngLat));
 
-document.getElementById("kuupaev").addEventListener("change", (e) => {
-  if (!olek.vilj) return;
-  const i = olek.vilj.kuupaevad.indexOf(e.target.value);
-  if (i >= 0) {
-    kalenderMenyy.hidden = true;
-    document.getElementById("kalender-nupp").setAttribute("aria-expanded", "false");
-    if (olek.reziim !== "tana") { olek.reziim = "tana"; peidaSelgitus(); }
-    valiKuupaev(i);
-  }
-  else e.target.value = olek.vilj.kuupaevad[olek.paev];  // outside the season: snap back
-});
-document.querySelectorAll("#reziim button").forEach((b) => b.onclick = () => {
-  const muutus = b.dataset.reziim !== olek.reziim;
-  olek.reziim = b.dataset.reziim;
-  lulitaKiht(true);
+// calendar menu: the mode, and a month grid of the days the data covers (Monday first)
+const kalenderMenyy = document.getElementById("kalender-menyy");
+function suleKalender() {
   kalenderMenyy.hidden = true;
   document.getElementById("kalender-nupp").setAttribute("aria-expanded", "false");
-  if (muutus) { peidaSelgitus(); if (olek.vilj) joonista(); }
-});
+}
+const KUU_PIKK = ["jaanuar", "veebruar", "märts", "aprill", "mai", "juuni", "juuli", "august", "september", "oktoober", "november", "detsember"];
+function kuuKalender(kuu = olek.kalendriKuu) {
+  const v = olek.vilj, kp = v.kuupaevad;
+  const kuud = [...new Set(kp.map((d) => d.slice(0, 7)))];
+  kuu = kuud.includes(kuu) ? kuu : kp[olek.paev].slice(0, 7);
+  olek.kalendriKuu = kuu;
+  const k = kuud.indexOf(kuu), [a, m] = kuu.split("-").map(Number);
+  const esimene = (new Date(a, m - 1, 1).getDay() + 6) % 7, paevi = new Date(a, m, 0).getDate();
+  const lahtrid = [];
+  for (let i = 0; i < esimene; i++) lahtrid.push("<span></span>");
+  for (let p = 1; p <= paevi; p++) {
+    const d = `${kuu}-${String(p).padStart(2, "0")}`, i = kp.indexOf(d);
+    const cls = [i === olek.paev && olek.reziim === "tana" ? "aktiivne" : "", d === v.tana ? "tana" : "", v.paeva_allikas[i] === "prognoos" ? "prognoos" : ""].filter(Boolean).join(" ");
+    lahtrid.push(i < 0 ? `<span class="tuhi">${p}</span>` : `<button type="button" data-i="${i}" class="${cls}" aria-label="${p}. ${KUU_PIKK[m - 1]}${d === v.tana ? ", täna" : ""}">${p}</button>`);
+  }
+  const el = document.getElementById("kuukalender");
+  el.innerHTML = `<div class="kk-pea"><button type="button" class="ring-vaike" data-kuu="${kuud[k - 1] || ""}" aria-label="Eelmine kuu"${k > 0 ? "" : " disabled"}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <span>${KUU_PIKK[m - 1]} ${a}</span>
+    <button type="button" class="ring-vaike" data-kuu="${kuud[k + 1] || ""}" aria-label="Järgmine kuu"${k < kuud.length - 1 ? "" : " disabled"}><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="kk-nadal">${["E", "T", "K", "N", "R", "L", "P"].map((n) => `<span>${n}</span>`).join("")}</div>
+    <div class="kk-paevad">${lahtrid.join("")}</div>`;
+  el.querySelectorAll("[data-kuu]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); kuuKalender(b.dataset.kuu); }));
+  el.querySelectorAll("[data-i]").forEach((b) => (b.onclick = () => {
+    suleKalender();
+    if (olek.reziim !== "tana") { olek.reziim = "tana"; peidaSelgitus(); }
+    valiKuupaev(+b.dataset.i);
+  }));
+  document.getElementById("kalender-vihje").hidden = olek.reziim === "tana";
+}
+
+document.querySelectorAll("#reziim button").forEach((b) => (b.onclick = () => valiReziim(b.dataset.reziim)));
 document.getElementById("kiht-nupp").onclick = () => lulitaKiht(!olek.kihtNahtav);
 document.getElementById("parimad-nupp").onclick = () => lulitaParimad(!olek.parimadNahtav);
 document.getElementById("hyyf-nupp").onclick = () => lulitaHyyf(!olek.hyyfNahtav);
 // calendar menu: opens above its button (the panel is at the bottom), closes on outside click
-const kalenderMenyy = document.getElementById("kalender-menyy");
 document.getElementById("kalender-nupp").onclick = (e) => {
   e.stopPropagation();
   kalenderMenyy.hidden = !kalenderMenyy.hidden;
   e.currentTarget.setAttribute("aria-expanded", String(!kalenderMenyy.hidden));
+  if (!kalenderMenyy.hidden && olek.vilj) kuuKalender(olek.vilj.kuupaevad[olek.paev].slice(0, 7));
 };
 document.addEventListener("click", (e) => {
-  if (!kalenderMenyy.hidden && !e.target.closest(".kalender-hoidja")) {
-    kalenderMenyy.hidden = true;
-    document.getElementById("kalender-nupp").setAttribute("aria-expanded", "false");
-  }
+  if (!kalenderMenyy.hidden && !e.target.closest(".kalender-hoidja")) suleKalender();
 });
 document.querySelectorAll("#aluskaart button[data-kiht]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("#aluskaart button[data-kiht]").forEach((x) => x.classList.toggle("aktiivne", x === b));
@@ -1655,5 +1891,12 @@ document.getElementById("giid").addEventListener("click", (e) => {
 });
 document.getElementById("sahtel-sulge").onclick = peidaSelgitus;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.getElementById("giid").open) peidaSelgitus();
+  const dialoog = document.getElementById("giid").open || document.getElementById("seeninfo").open;
+  if (e.key === "Escape" && !dialoog) { peidaSelgitus(); suleKalender(); }
+  // arrow keys step through the day strip (not while typing or inside a menu or the drawer)
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !dialoog && olek.vilj && olek.reziim === "tana"
+      && !e.target.closest("input, #sahtel, .menyy, .maplibregl-canvas-container")) {
+    const i = olek.paev + (e.key === "ArrowRight" ? 1 : -1);
+    if (i >= olek.p0 && i <= olek.p0 + AJATELG_EDASI && i < olek.vilj.kuupaevad.length) { e.preventDefault(); olek.paev = i; joonista(); }
+  }
 });
