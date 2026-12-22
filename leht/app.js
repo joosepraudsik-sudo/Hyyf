@@ -134,8 +134,10 @@ async function laeGz(url, json = false) {
   let b;
   if (location.protocol === "file:") b = await laeSkript(url);
   else {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    // always asked again (a 304 when unchanged): a new export must not mix with cached old files
+    const r = await fetch(url, { cache: "no-cache" });
+    // some hosts answer a missing file with a web page and status 200: that is no data
+    if (!r.ok || (r.headers.get("content-type") || "").includes("text/html")) throw new Error(`${url}: ${r.ok ? "puudub" : r.status}`);
     b = new Uint8Array(await r.arrayBuffer());
   }
   if (b[0] === 0x1f && b[1] === 0x8b) {
@@ -158,17 +160,43 @@ function laeSkript(url) {
   });
 }
 
+// ilm.bin.gz lies as [field][node][class][day] (packs a third smaller); in memory [day][node][class][field]
+function paevaKaupa(v, a) {
+  const D = v.kuupaevad.length, P = v.ilmapunktid.length, K = v.klassid.length, F = v.valjad.length, out = new Uint8Array(a.length);
+  let i = 0;
+  for (let f = 0; f < F; f++) for (let p = 0; p < P; p++) for (let j = 0; j < K; j++) {
+    for (let d = 0, o = (p * K + j) * F + f; d < D; d++, o += P * K * F) out[o] = a[i++];
+  }
+  return out;
+}
+// the overview's mean S_c of a cell's good forest, from the means and counts per forest step
+function keskmised(kiht, astmed, n, klassid) {
+  for (const c of klassid) {
+    const m = (kiht["S" + c] = new Uint8Array(n));
+    for (let i = 0; i < n; i++) {
+      if (!kiht.rakke[i]) continue;
+      let s = 0, k = 0;
+      for (const L of astmed) { s += L["S" + c][i] * L.rakke[i]; k += L.rakke[i]; }
+      m[i] = k ? Math.round(s / k) : 0;
+    }
+  }
+}
+
 // all of Estonia: index, weather and the overview now, the 50 m sheets when the view needs them
 async function laeEesti() {
   const [ix, v, aeg, yle] = await Promise.all([laeGz(EESTI + "indeks.json.gz", true), laeGz(EESTI + "ilm.json.gz", true),
                                                laeGz(EESTI + "ilm.bin.gz"), laeGz(EESTI + "ylevaade.bin.gz")]);
-  window.HYYF = { juhend: ix.juhend };
-  seaIlm(v, aeg);
+  // the rules of the mushroom time come with the weather (same code version), the forest's with the map
+  window.HYYF = { juhend: { ...ix.juhend, aeg: v.juhend_aeg || ix.juhend.aeg } };
+  seaIlm(v, v.paigutus === "vpkd" ? paevaKaupa(v, aeg) : aeg);
   const Y = ix.ylevaade, n = Y.laius * Y.korgus, u8 = Y.kihid.length - 1;
   const kiht = jaga(yle, Y.kihid.slice(0, u8), n);
   kiht.ilmapunkt = new Uint16Array(yle.slice(u8 * n, (u8 + 2) * n).buffer);
+  // the same layers per forest step after them (older files have none)
+  const astmed = Y.astmed?.map((nimed, g) => jaga(yle.subarray((u8 + 2 + g * nimed.length) * n), nimed.map((k) => k.replace(/_\d+$/, "")), n));
+  if (astmed && !kiht.S1) keskmised(kiht, astmed, n, Object.keys(ix.meta.klassid));
   olek.yle = vork({ id: "yle", yle: true, laius: Y.laius, korgus: Y.korgus, nurgad: Y.nurgad,
-                    merc: { x0: Y.x0, y1: Y.y1, ruut_m: Y.ruut_m }, kiht });
+                    merc: { x0: Y.x0, y1: Y.y1, ruut_m: Y.ruut_m }, kiht, astmed });
   const m = ix.meta, L = m.laius + 2 * m.varu;
   olek.lehed = ix.lehed.map((e) => vork({ ...e, laius: L, korgus: L, varu: m.varu, ruut_m: m.ruut_m }));
   Object.assign(olek, { meta: { ...m, nimi: ix.nimi, nurgad: Y.nurgad }, klassid: Object.keys(m.klassid).map(Number),
@@ -245,19 +273,23 @@ function T(d, p, j, f) {
   return aeg[((d * P + p) * K + j) * F + f] / 255;
 }
 const F = (nimi) => olek.vilj.valjad.indexOf(nimi);
+// the same in its own unit (vihm = rain factor, vihm30 = mm): one byte holds 0..skaala
+const TV = (nimi, d, p, j) => T(d, p, j, F(nimi)) * (olek.vilj.skaala?.[nimi] ?? 1);
 
-function kohaSobivus(G, i) {
-  return olek.klassid.reduce((s, c) => s + G.kiht["S" + c][i], 0) / 255;
+function kohaSobivus(G, i, L = G.kiht) {
+  return olek.klassid.reduce((s, c) => s + L["S" + c][i], 0) / 255;
 }
+// layers S_c of a cell: in the overview those of the forest step that gave the cell its class
+const rakuKihid = (G, i) => (G.ryhm && G.ryhm[i] !== 255 ? G.astmed[G.ryhm[i]] : G.kiht);
 
 // [Koht, Aeg] of a cell: Koht = neighbourhood suitability, Aeg = suitability-weighted fruiting index
 function hinnangG(G, i, d = olek.paev) {
   const p = G.kiht.ilmapunkt[i];
   if (p === NONE) return null;
-  const koht = kohaSobivus(G, i);
+  const L = rakuKihid(G, i), koht = kohaSobivus(G, i, L);
   if (koht <= 0) return [0, 0];
   const fi = F("indeks"), ilm = ilmaKaalud(G, i) || [[p, 1]];
-  const kaal = olek.klassid.reduce((s, c, j) => s + ilm.reduce((t, [q, w]) => t + w * T(d, q, j, fi), 0) * G.kiht["S" + c][i] / 255, 0);
+  const kaal = olek.klassid.reduce((s, c, j) => s + ilm.reduce((t, [q, w]) => t + w * T(d, q, j, fi), 0) * L["S" + c][i] / 255, 0);
   return [koht, kaal / koht];
 }
 
@@ -278,6 +310,90 @@ function ilmaKaalud(G, i) {
 }
 // the same for a cell {G, i}
 const hinnang = (r, d) => hinnangG(r.G, r.i, d);
+
+// classes (G.kl) and values (G.v) of all cells of grid G for the current day and mode: the same
+// numbers as hinnangG and klassKA cell by cell, without their per-cell arrays and closures (the
+// overview has 1.4 million cells and is drawn again for every day)
+function klassidVork(G) {
+  const n = G.n, kl = new Int8Array(n).fill(-1), v = new Float32Array(n);
+  const ip = G.kiht.ilmapunkt, K = olek.klassid.length, koht = olek.reziim === "koht";
+  // layer sets classed on their own: the cell's mean, or in the overview each forest step
+  const kihid = (G.astmed || [G.kiht]).map((L) => ({ S: olek.klassid.map((c) => L["S" + c]), arv: L.rakke }));
+  const ryhm = G.astmed ? new Uint8Array(n).fill(255) : null;
+  // fruiting index of every weather point and class on this day
+  let ind = null;
+  if (!koht) {
+    const { vilj, aeg } = olek, P = vilj.ilmapunktid.length, Kv = vilj.klassid.length, Fn = vilj.valjad.length, fi = F("indeks");
+    ind = new Float32Array(P * K);
+    for (let p = 0; p < P; p++) for (let j = 0; j < K; j++) ind[p * K + j] = aeg[((olek.paev * P + p) * Kv + j) * Fn + fi] / 255;
+  }
+  // map position of the cell centres: per column and row in Web Mercator, per cell on a sheet
+  let rida = null, veerg = null;
+  if (G.merc && !koht) {
+    veerg = Float64Array.from({ length: G.laius }, (_, x) => G.lngLat(x - G.varu + 0.5, 0)[0]);
+    rida = Float64Array.from({ length: G.korgus }, (_, y) => G.lngLat(0, y - G.varu + 0.5)[1]);
+  }
+  const solmed = olek.solmed, q = [0, 0, 0, 0], w = [0, 0, 0, 0], t = new Float64Array(K);
+  const arvKl = new Float64Array(3);
+  for (let i = 0; i < n; i++) {
+    const p = ip[i];
+    if (p === NONE) continue;
+    // the class's fruiting index at the cell, blended from the four weather nodes around it (ilmaKaalud)
+    if (!koht) {
+      const x = i % G.laius, y = (i / G.laius) | 0;
+      let lng, lat;
+      if (veerg) { lng = veerg[x]; lat = rida[y]; }
+      else [lng, lat] = G.lngLat(x - G.varu + 0.5, y - G.varu + 0.5);
+      let m = 0, ws = 0;
+      if (solmed) {
+        const a = lat * 10, b = lng * 10, i0 = Math.floor(a), j0 = Math.floor(b), fa = a - i0, fb = b - j0;
+        for (let c = 0; c < 4; c++) {
+          const di = c >> 1, dj = c & 1, wc = (di ? fa : 1 - fa) * (dj ? fb : 1 - fb);
+          const qq = solmed.get((i0 + di) * 1000 + j0 + dj);
+          if (qq !== undefined && wc > 0) { q[m] = qq; w[m] = wc; ws += wc; m++; }
+        }
+      }
+      if (ws) for (let c = 0; c < m; c++) w[c] /= ws;
+      else { q[0] = p; w[0] = 1; m = 1; }
+      for (let j = 0; j < K; j++) {
+        let tj = 0;
+        for (let c = 0; c < m; c++) tj += w[c] * ind[q[c] * K + j];
+        t[j] = tj;
+      }
+    }
+    // class and value of each layer set
+    let parimV = -1, kokku = 0;
+    arvKl.fill(0);
+    for (let g = 0; g < kihid.length; g++) {
+      const { S, arv } = kihid[g];
+      if (ryhm && !arv[i]) continue;
+      let s = 0;
+      for (let j = 0; j < K; j++) s += S[j][i];
+      const k = s / 255;
+      let c, vv;
+      if (koht || k <= 0) { c = klassKA(k, 0); vv = k; }
+      else {
+        let sum = 0;
+        for (let j = 0; j < K; j++) sum += t[j] * S[j][i] / 255;
+        const aeg = sum / k;
+        c = klassKA(k, aeg); vv = k * aeg;
+      }
+      if (!ryhm) { v[i] = vv; kl[i] = c; break; }
+      kokku += arv[i];
+      if (c >= 0) arvKl[c] += arv[i];
+      if (c >= 0 && vv > parimV) { parimV = vv; v[i] = vv; ryhm[i] = g; }
+    }
+    // overview: the best class that enough of the cell's good forest has (that class or better)
+    if (ryhm && kokku) {
+      let kum = 0;
+      for (let c = 0; c < 3; c++) {
+        kum += arvKl[c];
+        if (kum > 0 && kum >= YLE_OSA * kokku) { kl[i] = c; break; }
+      }
+    }
+  }
+  Object.assign(G, { kl, v, ryhm });
+}
 
 const aste = (x, piirid) => piirid.findIndex((piir) => x >= piir);
 
@@ -305,7 +421,8 @@ function joonista() {
 
 // draw what the view needs and is not yet drawn for this day and mode, then the panel and best spots
 async function uuendaKaart() {
-  const voti = `${olek.reziim}|${olek.paev}|${olek.versioon}`;
+  const voti = `${olek.reziim}|${olek.paev}|${olek.versioon}`, kord = (olek.kaardiKord || 0) + 1;
+  olek.kaardiKord = kord;
   const kehtib = () => voti === `${olek.reziim}|${olek.paev}|${olek.versioon}`;
   // the overview while it is on the map (zooming out draws it then)
   if (map.getZoom() < Z_LEHT) { joonistaVork(olek.yle, 2, voti); naitaYlevaadet(true); laadimine(null); }
@@ -316,8 +433,17 @@ async function uuendaKaart() {
     if (lehed.some((G) => !G.kiht)) { joonistaVork(olek.yle, 2, voti); naitaYlevaadet(true); laadimine("Laen metsi…"); }
     const tulemus = await Promise.allSettled(lehed.map(laeLeht));
     if (!kehtib()) return;   // a newer call took over
-    const sile = sileSuum();
-    for (const G of vaateLehed()) if (G.kiht) joonistaVork(G, sile, voti);
+    // one sheet at a time, the view's centre first, letting the browser breathe in between: the map
+    // stays movable and the pictures come in one by one. A newer call (moved again) takes over.
+    const sile = sileSuum(), c = map.getCenter();
+    const kesk = (G) => Math.hypot((G.bbox[0] + G.bbox[2]) / 2 - c.lng, ((G.bbox[1] + G.bbox[3]) / 2 - c.lat) * 1.9);
+    const jarjest = vaateLehed().filter((G) => G.kiht).sort((a, b) => kesk(a) - kesk(b));
+    for (const G of jarjest) {
+      if (G.voti === voti && G.sile >= sile && G.pilt) continue;
+      joonistaVork(G, sile, voti);
+      await hinga();
+      if (!kehtib() || olek.kaardiKord !== kord) return;
+    }
     if (tulemus.some((t) => t.status === "rejected")) laadimine("Osa metsi jäi laadimata.", true);
     else {
       laadimine(null);
@@ -334,17 +460,13 @@ async function uuendaKaart() {
   uuendaMarkerid(kohad);
 }
 
+// a moment for the browser to draw and take input (setTimeout: requestAnimationFrame stops in a hidden tab)
+const hinga = () => new Promise((ok) => setTimeout(ok, 0));
+
 // classes of grid G for this day and mode, then its picture unless already drawn this fine
 function joonistaVork(G, sile, voti) {
   if (G.voti !== voti) {
-    G.kl = new Int8Array(G.n).fill(-1);
-    G.v = new Float32Array(G.n);
-    for (let i = 0; i < G.n; i++) {
-      const h = hinnangG(G, i);
-      if (h === null) continue;
-      G.v[i] = olek.reziim === "koht" ? h[0] : h[0] * h[1];
-      G.kl[i] = klassKA(h[0], h[1]);
-    }
+    klassidVork(G);
     Object.assign(G, { voti, sile: 0, koond: 0 });
   }
   if (G.yle) {
@@ -395,9 +517,12 @@ function lisaPiirjooneKihid() {
 }
 
 // grid of k x k blocks of G's cells: a block gets the best class that enough of its cells have
-// (that class or better). Any one hüüfiline cell is enough, so the best spots stay visible from
-// afar; the commoner classes need a share of the block, or "hea" would cover most of the country.
-const KOOND_OSA = [0, 0.1, 0.3];
+// (that class or better). The shares keep the classes on the map of Estonia in about the same
+// proportion as their hectares: with any one hüüfiline cell enough, whole counties looked green.
+const KOOND_OSA = [0.2, 0.3, 0.4];
+// an overview cell (~260 m) gets the best class that at least this share of its good 50 m forest
+// has, class by class from the steps of the forest (about what survives the smoothing of the sheets)
+const YLE_OSA = 0.4;
 function koonda(G, k) {
   if (k === 1) return G;
   const W = Math.ceil(G.laius / k), H = Math.ceil(G.korgus / k), nk = KOOND_OSA.length;
@@ -426,13 +551,19 @@ function pilt(G, sile, ll = G.lngLat) {
   // the overview's cells are 500 m: a lone good cell would vanish in the smoothing (its peak drops
   // under 0.5) while the summary still counts it, so there each cell is first widened by one
   const valjad = kl0.map((_, k) => {
-    const f = Float32Array.from(kl, (c) => (c >= 0 && c <= k ? 1 : 0));
+    const f = new Float32Array(kl.length);
+    for (let i = 0; i < kl.length; i++) if (kl[i] >= 0 && kl[i] <= k) f[i] = 1;
     return silu(G.yle ? laienda(f, W, H) : f, W, H);
   });
   // rows of cells with nothing drawn are skipped quickly
-  const tyhi = new Uint8Array(H);
-  for (let y = 0; y < H; y++) tyhi[y] = valjad[nk - 1].subarray(y * W, (y + 1) * W).every((x) => x < 1e-4) ? 1 : 0;
+  const tyhi = new Uint8Array(H), valim = valjad[nk - 1];
+  for (let y = 0; y < H; y++) {
+    let x = 0;
+    while (x < W && valim[y * W + x] < 1e-4) x++;
+    tyhi[y] = x === W ? 1 : 0;
+  }
   const S = proovija(G, sile);
+  const read = valjad.map(() => new Float32Array(W));
   canvas.width = S.w;
   canvas.height = S.h;
   const ctx = canvas.getContext("2d");
@@ -443,13 +574,14 @@ function pilt(G, sile, ll = G.lngLat) {
   const kate = (f) => Math.max(0, Math.min(1, (f - 0.5) / SERV + 0.5));
   for (let py = 0; py < S.h; py++) {
     if (S.tyhjaRida(tyhi, py)) continue;
+    valjad.forEach((f, k) => S.rida(f, py, read[k]));
     for (let px = 0; px < S.w; px++) {
-      const valine = kate(S.proov(valjad[nk - 1], px, py));
+      const valine = kate(S.proov(read[nk - 1], px));
       if (valine <= 0) continue;
       // from the outermost class inwards: each better class covers the previous by its own share
       let [r, g, bl] = varvid[nk - 1], al = kl0[nk - 1][2], eel = valine;
       for (let k = nk - 2; k >= 0; k--) {
-        const a = Math.min(eel, kate(S.proov(valjad[k], px, py)));
+        const a = Math.min(eel, kate(S.proov(read[k], px)));
         if (a <= 0) break;
         const t = a / eel;
         r += (varvid[k][0] - r) * t; g += (varvid[k][1] - g) * t; bl += (varvid[k][2] - bl) * t; al += (kl0[k][2] - al) * t;
@@ -477,29 +609,32 @@ function proovija(G, s) {
     return [idx, wt];
   };
   const [cx, cwt] = kaalud(w, W), [ry, rwt] = kaalud(h, H);
-  const proov = (f, px, py) => {
-    let v = 0;
-    for (let m = 0; m < 4; m++) {
-      const rida = ry[py * 4 + m] * W;
-      v += rwt[py * 4 + m] * (cwt[px * 4] * f[rida + cx[px * 4]] + cwt[px * 4 + 1] * f[rida + cx[px * 4 + 1]] +
-                              cwt[px * 4 + 2] * f[rida + cx[px * 4 + 2]] + cwt[px * 4 + 3] * f[rida + cx[px * 4 + 3]]);
-    }
-    return v;
+  // separable: first the column direction of sample row py for every cell column into buf (W)...
+  const rida = (f, py, buf) => {
+    const o = py * 4, r0 = ry[o] * W, r1 = ry[o + 1] * W, r2 = ry[o + 2] * W, r3 = ry[o + 3] * W;
+    const w0 = rwt[o], w1 = rwt[o + 1], w2 = rwt[o + 2], w3 = rwt[o + 3];
+    for (let x = 0; x < W; x++) buf[x] = w0 * f[r0 + x] + w1 * f[r1 + x] + w2 * f[r2 + x] + w3 * f[r3 + x];
+  };
+  // ...then the row direction of sample px from that buffer
+  const proov = (buf, px) => {
+    const o = px * 4;
+    return cwt[o] * buf[cx[o]] + cwt[o + 1] * buf[cx[o + 1]] + cwt[o + 2] * buf[cx[o + 2]] + cwt[o + 3] * buf[cx[o + 3]];
   };
   const tyhjaRida = (tyhi, py) => tyhi[ry[py * 4]] && tyhi[ry[py * 4 + 1]] && tyhi[ry[py * 4 + 2]] && tyhi[ry[py * 4 + 3]];
-  return { w, h, proov, tyhjaRida };
+  return { w, h, rida, proov, tyhjaRida };
 }
 
 // Outlines of the classes as vector lines (crisp at every zoom, drawn by the map): the 0.5 contour
 // of each class field, sampled like the picture on an s x finer grid and traced with marching
 // squares, the pieces joined into polylines. Returns [[class, [[lng, lat], ...]], ...].
 function piirjooned(G, valjad, tyhi, s, ll) {
-  const S = proovija(G, s), w = S.w, h = S.h, out = [];
+  const S = proovija(G, s), w = S.w, h = S.h, out = [], buf = new Float32Array(G.laius);
   valjad.forEach((f, k) => {
     const v = new Float32Array(w * h).fill(-0.5);
     for (let py = 0; py < h; py++) {
       if (S.tyhjaRida(tyhi, py)) continue;
-      for (let px = 0; px < w; px++) v[py * w + px] = S.proov(f, px, py) - 0.5;
+      S.rida(f, py, buf);
+      for (let px = 0; px < w; px++) v[py * w + px] = S.proov(buf, px) - 0.5;
     }
     // edge ids: horizontal edge from (x, y) to (x+1, y) = 2 (y w + x), vertical to (x, y+1) = +1
     const punkt = new Map(), naaber = new Map();
@@ -568,14 +703,17 @@ function laienda(f, W, H) {
 // separable binomial smoothing of a cell field, SILU_KORDI passes of [1 2 1] / 4
 function silu(f, W, H) {
   let a = f, b = new Float32Array(f.length);
+  // the edge cells repeat themselves (the same sums as clamping the index)
   for (let k = 0; k < SILU_KORDI; k++) {
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      b[i] = (a[y * W + Math.max(0, x - 1)] + 2 * a[i] + a[y * W + Math.min(W - 1, x + 1)]) / 4;
+    for (let y = 0; y < H; y++) {
+      const o = y * W, e = o + W - 1;
+      b[o] = (a[o] + 2 * a[o] + a[Math.min(e, o + 1)]) / 4;
+      for (let i = o + 1; i < e; i++) b[i] = (a[i - 1] + 2 * a[i] + a[i + 1]) / 4;
+      if (e > o) b[e] = (a[e - 1] + 2 * a[e] + a[e]) / 4;
     }
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      a[i] = (b[Math.max(0, y - 1) * W + x] + 2 * b[i] + b[Math.min(H - 1, y + 1) * W + x]) / 4;
+    for (let y = 0; y < H; y++) {
+      const o = y * W, yl = Math.max(0, y - 1) * W, ya = Math.min(H - 1, y + 1) * W;
+      for (let x = 0; x < W; x++) a[o + x] = (b[yl + x] + 2 * b[o + x] + b[ya + x]) / 4;
     }
   }
   return a;
@@ -601,17 +739,19 @@ function naitaPilt(G, url) {
 function eemaldaPilt(G) {
   const id = "hinnang-" + G.id;
   if (G.jooned) olek.jooniUuendada = true;
-  G.jooned = null;
+  // the picture is forgotten first: removing the source fires "sourcedata", and a waiting frame
+  // must not be sent to the removed source then
+  if (G.pilt) G.pilt.ootel = null;
+  Object.assign(G, { jooned: null, pilt: null, sile: 0 });
   if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(id)) map.removeSource(id);
-  clearTimeout(G.pilt?.taimer);
-  Object.assign(G, { pilt: null, sile: 0 });
 }
 
 // one image load at a time per source: a new updateImage while the previous one is still decoding
 // aborts it (AbortError in the console), so keep only the latest pending frame and send it when done
 function uuendaPilt(G, url) {
   const P = G.pilt;
+  if (!P || !map.getSource("hinnang-" + G.id)) return;
   if (P.laeb) { P.ootel = url; return; }
   P.laeb = true;
   map.getSource("hinnang-" + G.id).updateImage({ url, coordinates: G.pildiNurgad || G.nurgad });
@@ -655,7 +795,7 @@ function parimadKohad(vorgud) {
   const vahe = Math.max(PARIM_VAHE_M, kaugus(b.getNorthWest().toArray(), b.getNorthEast().toArray()) / 8);
   const kandidaadid = [];
   for (const G of vorgud) for (const i of vaatesRakud(G)) if (G.kl[i] >= 0 && G.kl[i] <= hea) kandidaadid.push({ G, i });
-  kandidaadid.sort((a, c) => c.G.v[c.i] - a.G.v[a.i]);
+  kandidaadid.sort((a, c) => a.G.kl[a.i] - c.G.kl[c.i] || c.G.v[c.i] - a.G.v[a.i]);   // best class first
   const valitud = [], punktis = {}, ala = vabaAla();
   for (const r of kandidaadid) {
     const [x, y] = xy(r.G, r.i), lnglat = r.G.lngLat(x + 0.5, y + 0.5);
@@ -706,20 +846,50 @@ function uuendaMarkerid(kohad) {
     return m;
   });
   // the same spots as a list in the column: class, what it is made of, where from the view's centre
-  const loend = document.getElementById("parimad-loend"), c = map.getCenter().toArray();
+  const loend = document.getElementById("parimad-loend"), asulad = lahedalAsulad();
   loend.innerHTML = kohad.map((k, i) => {
     const [nimi, varv, , joon] = KLASSID[olek.reziim][k.kl];
     return `<li><button type="button" data-i="${i}" title="${nimi}: ${kirjeldus(k)}"><span class="nr">${i + 1}</span>`
       + `<span class="p-klass"><i class="lapp" style="background:${varv};border-color:${joon}"></i>${nimi}</span>`
-      + `<span class="p-kus">${suundTekst(c, k.lnglat)}</span></button></li>`;
+      + `<span class="p-kus">${kusKoht(k.lnglat, asulad)}</span></button></li>`;
   }).join("");
+  const markerid = olek.markerid;
   loend.closest(".parimad").hidden = !kohad.length;
+  // the place names arrive with the basemap tiles: once the map is still, say again where each spot is
+  map.once("idle", () => {
+    const nimed = lahedalAsulad();
+    if (nimed.length && olek.markerid === markerid) loend.querySelectorAll("button").forEach((b) => { if (kohad[+b.dataset.i]) b.querySelector(".p-kus").textContent = kusKoht(kohad[+b.dataset.i].lnglat, nimed); });
+  });
   loend.querySelectorAll("button").forEach((b) => {
     const m = olek.markerid[+b.dataset.i];
     b.onclick = () => { veergSuur(false); naitaSelgitust(kohad[+b.dataset.i].lnglat); };
     b.onmouseenter = b.onfocus = () => m.getElement().classList.add("esile");
     b.onmouseleave = b.onblur = () => m.getElement().classList.remove("esile");
   });
+}
+
+// where a best spot is, in words a picker can use: from the picker's own position when it is known
+// (location button), else from the nearest town or village on the map; without either, zoomed in,
+// from the middle of the view
+function kusKoht(koht, asulad) {
+  if (olek.asukoht) { const s = suundTekst(olek.asukoht, koht); return s === "keskel" ? "sinu juures" : `sinust ${s}`; }
+  let parim = null, m = Infinity;
+  for (const a of asulad) { const x = kaugus(a.lnglat, koht); if (x < m) { m = x; parim = a; } }
+  if (parim) { const s = suundTekst(parim.lnglat, koht); return s === "keskel" ? parim.nimi : `${parim.nimi}, ${s}`; }
+  return map.getZoom() >= Z_LEHT ? `vaate keskelt ${suundTekst(map.getCenter().toArray(), koht)}` : "";
+}
+// towns and villages of the vector basemap in the loaded tiles (none on the reserve basemap)
+function lahedalAsulad() {
+  if (!map.getSource("openmaptiles")) return [];
+  const out = new Map();
+  for (const f of map.querySourceFeatures("openmaptiles", { sourceLayer: "place" })) {
+    const { name, class: liik } = f.properties;
+    if (!name || f.geometry.type !== "Point" || !["city", "town", "village"].includes(liik)) continue;
+    const [x, y] = f.geometry.coordinates;   // places of Estonia only (inside one of the map's sheets)
+    if (!olek.lehed.some(({ bbox: b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3])) continue;
+    out.set(name, { nimi: name, lnglat: [x, y] });
+  }
+  return [...out.values()];
 }
 
 // "4,2 km kirdes": distance and compass direction from a to b
@@ -815,19 +985,24 @@ function uuendaKokkuvote() {
   if (!olek.vilj) return;
   const { paev } = olek, tana = olek.reziim === "tana";
   const ha = KLASSID[olek.reziim].map(() => 0);
-  const punktid = {}, klassiS = olek.klassid.map(() => 0), kaal = new Map();
-  for (const G of nahtavadVorgud()) for (const i of vaatesRakud(G)) {
-    if (G.kl[i] >= 0) ha[G.kl[i]] += haRakk(G, i);
-    const p = G.kiht.ilmapunkt[i];
-    punktid[p] = (punktid[p] || 0) + 1;
-    olek.klassid.forEach((c, j) => {
-      const S = G.kiht["S" + c][i];
-      if (!S) return;
-      klassiS[j] += S;
-      const voti = p * 16 + j;
-      kaal.set(voti, (kaal.get(voti) || 0) + S);
-    });
+  // sums in flat arrays (the view of the overview has hundreds of thousands of cells)
+  const P = olek.vilj.ilmapunktid.length, K = olek.klassid.length;
+  const loend = new Uint32Array(P), klassiS = olek.klassid.map(() => 0), summa = new Float64Array(P * 16);
+  for (const G of nahtavadVorgud()) {
+    const S = olek.klassid.map((c) => G.kiht["S" + c]), ip = G.kiht.ilmapunkt;
+    for (const i of vaatesRakud(G)) {
+      if (G.kl[i] >= 0) ha[G.kl[i]] += haRakk(G, i);
+      const p = ip[i];
+      loend[p]++;
+      for (let j = 0; j < K; j++) {
+        const s = S[j][i];
+        if (s) { klassiS[j] += s; summa[p * 16 + j] += s; }
+      }
+    }
   }
+  const punktid = {}, kaal = new Map();
+  loend.forEach((n, p) => { if (n) punktid[p] = n; });
+  summa.forEach((s, voti) => { if (s) kaal.set(voti, s); });
   olek.vaateAeg = kaal;
   const head = ha.reduce((s, x) => s + x, 0), paremad = ha[0] + ha[1];
   const vaba = tana && hooaegVaba(paev);
@@ -851,10 +1026,13 @@ function uuendaKokkuvote() {
     // the heading already says what the colours mean: speak only when there is something to add
     kv.innerHTML = head < 5 ? "<b>Siin häid metsi pole.</b>" : hooaegVaba(paev) ? "Seeneaega praegu pole." : "";
   }
-  else if (paremad < 5 && head >= 50) kv.innerHTML = `<b>Tagasihoidlik aeg.</b> Häid kohti on, paremaid pole. ${pohjus()}`;
-  else if (head < 5) kv.innerHTML = `<b>Kehv aeg.</b> ${pohjus()}`;
-  else if (head < 100) kv.innerHTML = `<b>Leidub üksikuid häid kohti.</b> ${pohjus()}`;
-  else kv.innerHTML = "<b>Hea aeg – tasub minna.</b>";
+  else {
+    // the verdict is the mushroom time of the view; the map says how much good forest there is
+    const q = vaateAeg(paev) ?? 0, A = olek.meta.astmed.aeg;
+    const sona = q >= A[0] ? "Väga hea aeg – mine metsa." : q >= A[1] ? "Hea aeg – tasub minna." : q >= A[2] ? "Keskmine aeg." : "Seeni on vähe.";
+    const lisa = head < 5 ? "Siin häid kohti pole." : paremad < 5 ? "Vaata ainult kõige paremaid metsi." : "";
+    kv.innerHTML = [`<b>${sona}</b>`, lisa, pohjus()].filter(Boolean).join(" ");
+  }
   kv.querySelectorAll("button[data-reziim]").forEach((b) => (b.onclick = () => valiReziim(b.dataset.reziim)));
 }
 
@@ -885,21 +1063,12 @@ function ebakindel(d) {
   return d - esimene >= 5;
 }
 
-// why is the day poor: the weakest weather effect of the last weeks (not today's weather) at
-// weather point p for forest water class position j
-const AEG_POHJUS = {
-  hooaeg: (q) => q < 0.05 ? "Hooaeg pole veel alanud – suvi pole piisavalt soe olnud." : "Seeneniidistik pole veel täies jõus.",
-  niiskus: () => "Viimastel nädalatel pole niiskus uutele seentele sobinud.",
-  soojus: () => "Viimastel nädalatel on olnud uutele seentele liiga jahe – hooaeg on lõppemas.",
-  sailimine: () => "Jahedus ja öökülmad on seened rikkunud.",
-};
+// why is the day poor: too early or late in the year, or drier than usual
 function aegPohjus(d, p, j) {
-  if (T(d, p, j, F("indeks")) >= 0.3) return "";
-  const nork = seeneajaTegurid(d, p, j).reduce((a, b) => (b.q < a.q ? b : a));
-  if (nork.q < 0.6) return AEG_POHJUS[nork.nimi](nork.q);
-  return ajaSelgitus(d, p, j).read.every((r) => r.v >= 0.4)
-    ? "Uued seened juba tekivad – korjatavaks saavad need 1–3 nädala pärast."
-    : "Seened tekivad 1–3 nädalat pärast vihma – head tingimused on olnud liiga ammu või liiga hiljuti.";
+  if (T(d, p, j, F("indeks")) >= 0.5) return "";
+  const hooaeg = T(d, p, j, F("hooaeg"));
+  if (hooaeg < 0.5) return +olek.vilj.kuupaevad[d].slice(5, 7) <= 7 ? "Hooaeg alles algab." : "Hooaeg on lõppemas.";
+  return TV("vihm", d, p, j) < 0.93 ? "Viimase kuu jooksul on sadanud tavalisest vähem." : "";
 }
 
 const hinne = (v) => Math.round(v * 100);
@@ -928,7 +1097,7 @@ function tegurid(r) {
     kasvukoht: er?.kasvukoht ? `${er.kasvukoht} kasvukoht` : "kasvukoht teadmata",
     // the soil map's code ("AG · …") means nothing to a picker: keep the words
     muld: mu ? mu.replace(/^\S{1,8} · /, "") : "mullakaardil andmed puuduvad",
-    mikroniiskus: twi < 6.5 ? "kõrgem, kuivem koht (seljak)" : twi < 7.3 ? "kergelt kuiv koht" : twi <= 10 ? "parasniiske koht" : twi <= 11 ? "niiskem nõlvajalam" : "lohk või kraav, märg",
+    mikroniiskus: twi < 6.5 ? "kõrgem, kuivem koht (seljak)" : twi < 7.3 ? "kergelt kuiv koht" : twi <= 8.5 ? "parasniiske koht" : twi <= 10 ? "veidi niiskem koht" : twi <= 11 ? "niiskem nõlvajalam" : "lohk või kraav, märg",
     sidusus: `${mets}% 300 m ümbrusest on mets${mets < 50 ? " – väike tukk, kuivab kiiresti" : ""}`,
     tihedus: katvus > 80 ? `võra väga tihe (${katvus}%), maapinnale jõuab vähe valgust` : "parajalt valgust",
   };
@@ -939,102 +1108,42 @@ function tegurid(r) {
   return { kordajad, punktid };
 }
 
-// time part for day d, point p, class position j
-function ajaSelgitus(d, p, j) {
-  const g = (nimi) => T(d, p, j, F(nimi));
-  const indeks = g("indeks"), w = g("w"), niiskus = g("niiskus"), hooaeg = g("hooaeg"), temp = g("temperatuur");
-  const kypseb = Math.round(g("kypseb") * 255);
-  const read = [
-    { nimi: "Niiskus", v: niiskus, sona: w < 0.2 ? "kuiv" : w < 0.45 ? "pigem kuiv" : niiskus < 0.8 ? "liiga märg" : "parajalt niiske" },
-    { nimi: "Hooaeg", v: hooaeg, sona: hooaeg < 0.2 ? "liiga vara" : hooaeg < 0.8 ? "alles algab" : "käib" },
-    { nimi: "Soojus", v: temp, sona: temp < 0.2 ? "liiga jahe" : temp < 0.8 ? "jahedavõitu" : "piisav" },
-  ];
-  let kokku;
-  if (indeks >= 0.3) kokku = "Seeni on metsas praegu.";
-  else {
-    const nork = read.reduce((a, b) => (b.v < a.v ? b : a));
-    kokku = nork.v < 0.5 ? `${nork.nimi}: ${nork.sona}.` : "Viimane vihm oli liiga ammu või liiga hiljuti – seened tekivad 1–3 nädalat pärast vihma.";
-  }
-  return { indeks, read, kokku, kypseb: kypseb >= 255 ? null : kypseb };
-}
-
-// mushroom-time factors at day d for the forest's water regime class (position j): summer warmth
-// and moisture (season), soil moisture now, warmth now. Moisture depends on the forest, warmth not.
+// mushroom time = the season (day of the year) x rain of the last 30 days against the place's normal
 const ILM = (nimi, d, p) => olek.vilj.ilm[nimi][d]?.[p];
-const TEGUR_AEG = { hooaeg: "Hooaja valmidus", niiskus: "Niiskus", soojus: "Soojus", sailimine: "Seente püsimine" };
-const PERIOOD = 28;      // mushrooms in the forest now started 1-4 weeks ago: weather effects over 4 weeks
-const PYSIMINE = 14;     // pickable mushrooms are at most ~2 weeks old
-const POOLESTUS = 7;     // recent days weigh more: weight halves every 7 days back
+const TEGUR_AEG = { hooaeg: "Hooaeg", vihm: "Vihm 30 päevaga" };
 const VEE_KIRJELDUS = {
-  1: "Väike veevaru: kuivab paari päevaga ja vajab sagedast vihma, aga liigvett ei karda.",
-  2: "Keskmine veevaru: talub nii lühikest põuda kui suurt vihma.",
-  3: "Suur veevaru, põhjavesi lähedal: põuas parem kui kuivad metsad, pikk vihmane aeg teeb liiga märjaks.",
-  4: "Põhjavesi maapinna lähedal: põud ei mõju, aga vihmane aeg teeb liiga märjaks.",
-  5: "Kuivendatud turvas: hoiab vett hästi, märjal ajal jääb liiga niiskeks.",
+  1: "Kuiv liivamets: vihm ja põud mõjuvad siin kõige tugevamalt.",
+  2: "Värske mets: vihm mõjub keskmiselt.",
+  3: "Niiske mets, põhjavesi lähedal: põud mõjub vähem kui kuivas metsas.",
+  4: "Märg mets, põhjavesi maapinna lähedal: vihma hulk mõjub vähe.",
+  5: "Kuivendatud turvas hoiab vett hästi: põud mõjub vähem.",
 };
+// rain against the normal in words
+const vihmaSona = (suhe) => suhe < 0.6 ? "palju tavalisest vähem" : suhe < 0.85 ? "tavalisest vähem" : suhe <= 1.15 ? "umbes nagu tavaliselt"
+  : suhe <= 1.5 ? "tavalisest rohkem" : "palju tavalisest rohkem";
 
-function vihm(d, p, paevi) {
-  let s = 0;
-  for (let k = Math.max(0, d - paevi + 1); k <= d; k++) s += ILM("sademed", k, p) || 0;
-  return s;
-}
-
-// mushroom time as effects of the weather, not the weather itself: is the mycelium ready
-// (season), did moisture and warmth let new mushrooms start over the last 4 weeks, and how well
-// did the mushrooms last (cold, frost, drought). Moisture and soil warmth are this forest type's own.
 function seeneajaTegurid(d, p, j) {
-  const A = window.HYYF.juhend.aeg, v = olek.vilj, aasta = v.kuupaevad[d].slice(0, 4);
-  const g = (nimi, k = d) => T(k, p, j, F(nimi));
-  const paevad = (n) => { const r = []; for (let k = d; k > d - n && k >= 0 && v.kuupaevad[k].slice(0, 4) === aasta; k--) r.push(k); return r; };
-  const kaal = (k) => 0.5 ** ((d - k) / POOLESTUS);
-  const kesk = (arr, f) => arr.reduce((s, k) => s + kaal(k) * f(k), 0) / Math.max(1e-9, arr.reduce((s, k) => s + kaal(k), 0));
-  const per = paevad(PERIOOD), pys = paevad(PYSIMINE), n = per.length;
-  const nadalat = Math.round(n / 7);
-  const c = olek.klassid[j], R = A.reziim[c];
-
-  // season: warm enough summer (degree days) and moist spring-summer -> mycelium ready to fruit
-  const kp = ILM("kp", d, p), hooaeg = g("hooaeg");
-  const kpVaja = A.hooaeg_kp.at(-1)[0];
-  const sKp = kp == null ? hooaeg : kohal(A.hooaeg_kp, kp) / 100;
-  const m = sKp > 0.05 ? Math.min(1, hooaeg / sKp) : 1;
-  const hooaegPohjus = sKp < 0.05 ? `liiga vara – suvi pole veel piisavalt soe olnud (${Math.round(kp)} kraadipäeva, vaja ~${kpVaja})`
-    : sKp < 1 ? `seeneniidistik alles valmib: ${Math.round(kp)} kraadipäeva ~${kpVaja}-st`
-    : m >= 0.9 ? "suvi on olnud piisavalt soe ja niiske – seeneniidistik on valmis vilju kandma"
-    : `suvi on olnud piisavalt soe, aga ${Math.round(A.hooaeg_aken[1] / 7)}–${Math.round(A.hooaeg_aken[0] / 7)} nädalat tagasi ${m >= 0.6 ? "kuivavõitu" : "kuiv"} – seeneniidistik on nõrgem`;
-
-  // new mushrooms over the period: share of days with good moisture / warmth for this forest
-  const niiskus = kesk(per, (k) => g("niiskus", k));
-  const hea = (f) => per.filter((k) => g(f, k) >= 0.8).length;
-  const kuivi = per.filter((k) => g("w", k) < 0.45).length, margi = per.filter((k) => g("w", k) >= 0.45 && g("niiskus", k) < 0.8).length;
-  const niiskusPohjus = `vihma ${Math.round(vihm(d, p, n))} mm · sobiv niiskus ${hea("niiskus")} päeval ${n}-st` +
-    (kuivi > n / 3 ? " – liiga kuiv" : margi > n / 3 ? " – liiga märg" : "");
-  const soojus = kesk(per, (k) => g("temperatuur", k));
-  const ohk = kesk(per, (k) => ILM("temp", k, p) ?? 0), muld = kesk(per, (k) => g("mullatemp", k) * v.mullatemp_skaala);
-  const soojusPohjus = `õhk keskmiselt ${Math.round(ohk)} °C, selle metsa muld ${Math.round(muld)} °C · piisavalt soe ${hea("temperatuur")} päeval ${n}-st` +
-    (R.soojus > 0 ? " (kuiv liivamuld soojeneb kiiresti)" : R.soojus < 0 ? " (märg muld soojeneb aeglaselt)" : "");
-
-  // how well mushrooms last, as in the model: daily survival and ageing (cool days age them
-  // 1.5x, frost 3x faster) relative to a normal warm, moist day
-  const vananeb = (k) => (ILM("tmin", k, p) ?? 99) < A.kulm ? A.vananemine_kulm : (ILM("temp", k, p) ?? 99) < A.jahe ? A.vananemine_jahe : 1;
-  const sailimine = Math.min(1, kesk(pys, (k) => g("sailimine", k) / (1 - A.elu / 100) / vananeb(k)));
-  const kylm = pys.filter((k) => (ILM("tmin", k, p) ?? 99) < A.kulm).length;
-  const jahe = pys.filter((k) => (ILM("temp", k, p) ?? 99) < A.jahe).length;
-  const poud = pys.filter((k) => g("w", k) < 0.2).length;
-  const halvad = [kylm && `öökülma ${kylm}`, jahe && `jahedaid päevi ${jahe}`, poud && `põuapäevi ${poud}`].filter(Boolean);
-  const sailPohjus = halvad.length ? `viimase ${pys.length} päeva jooksul ${halvad.join(", ")} – seened vananevad ja kaovad kiiremini`
-    : `viimased ${pys.length} päeva soojad ja niisked – seened püsivad kaua`;
-
+  const A = window.HYYF.juhend.aeg, v = olek.vilj;
+  const hooaeg = TV("hooaeg", d, p, j), vihm = TV("vihm", d, p, j), mm = TV("vihm30", d, p, j), norm = TV("vihm30_norm", d, p, j);
+  const enne = +v.kuupaevad[d].slice(5, 7) <= 7;
+  const hooaegPohjus = hooaeg < 0.05 ? (enne ? "liiga vara – esimesed kukeseened tulevad juuni teises pooles" : "hooaeg on läbi")
+    : hooaeg < 0.6 ? (enne ? "hooaeg algab, seeni on veel vähe" : "hooaeg on lõppemas, seeni jääb vähemaks")
+    : "hooaeg käib – sel ajal leitakse kukeseeni kõige rohkem";
   return [
-    { nimi: "hooaeg", q: hooaeg, pohjus: hooaegPohjus },
-    { nimi: "niiskus", q: niiskus, pohjus: `${nadalat} nädalat: ${niiskusPohjus}` },
-    { nimi: "soojus", q: soojus, pohjus: `${nadalat} nädalat: ${soojusPohjus}` },
-    { nimi: "sailimine", q: sailimine, pohjus: sailPohjus },
+    { nimi: "hooaeg", q: hooaeg, kv: hooaeg >= 0.7 ? "hea" : hooaeg >= 0.4 ? "keskmine" : "nork", pohjus: hooaegPohjus },
+    // the bar runs over the factor's whole range; a normal month stands at its middle
+    { nimi: "vihm", q: vihmaRiba(vihm), kv: vihm >= 0.93 ? "hea" : vihm >= 0.75 ? "keskmine" : "nork",
+      pohjus: `viimase ${A.vihm_aken} päevaga ${Math.round(mm)} mm, siin on tavaline ${Math.round(norm)} mm – ${vihmaSona(mm / Math.max(norm, 1))}` },
   ];
 }
+// rain factor -> 0..1 for a bar: its lower limit 0, a normal month 0.5, its upper limit 1
+function vihmaRiba(x) {
+  const [lo, hi] = window.HYYF.juhend.aeg.vihm_piirid;
+  return Math.max(0, Math.min(1, x < 1 ? 0.5 * (x - lo) / (1 - lo) : 0.5 + 0.5 * (x - 1) / (hi - 1)));
+}
 
-// moisture and warmth of this forest, 4 weeks back and the forecast, one panel each on a shared
-// time axis (different units, so not one y axis): soil water of its own bucket with daily rain under it, and topsoil
-// temperature of this forest type with the 5-day mean air temperature, each with its optimum band
+// rain of the last 30 days against the normal of the place, 4 weeks back and the forecast, with the
+// daily rain and the soil water of this forest type under it
 function ilmaGraafik(d, p, j) {
   const v = olek.vilj, J = window.HYYF.juhend.aeg, aasta = v.kuupaevad[d].slice(0, 4);
   let a = d, b = d;
@@ -1042,74 +1151,48 @@ function ilmaGraafik(d, p, j) {
   while (b < v.kuupaevad.length - 1 && b - d < 10 && v.kuupaevad[b + 1].slice(0, 4) === aasta) b++;
   const c = olek.klassid[j], R = J.reziim[c];
   const W = 320, H = 226, pad = 6, n = Math.max(1, b - a);
-  const N = [16, 70], V = [74, 100], S = [122, 200];   // moisture with its rain strip below, warmth: [top, bottom] in px
+  const S = [16, 92], V = [98, 126], N = [148, 200];   // 30-day sum, daily rain, soil water: [top, bottom] in px
   const xs = (k) => pad + (k - a) / n * (W - 2 * pad);
   const paevad = [];
   for (let k = a; k <= b; k++) paevad.push(k);
   const tee = (f) => paevad.map((k, kk) => `${kk ? "L" : "M"}${xs(k).toFixed(1)},${f(k).toFixed(1)}`).join("");
-  const riba = (y0, y1, cls) => `<rect x="${pad}" y="${Math.min(y0, y1).toFixed(1)}" width="${W - 2 * pad}" height="${Math.abs(y1 - y0).toFixed(1)}" class="${cls}"/>`;
+  const sum = (k) => TV("vihm30", k, p, j), norm = (k) => TV("vihm30_norm", k, p, j);
+  const max = Math.max(60, ...paevad.map(sum), ...paevad.map(norm)) * 1.1;
+  const yS = (x) => S[1] - x / max * (S[1] - S[0]);
+  const wv = (k) => T(k, p, j, F("w")), yN = (w) => N[1] - Math.max(0, Math.min(1, w)) * (N[1] - N[0]);
 
-  // moisture: relative storage 0..1
-  const yN = (w) => N[1] - Math.max(0, Math.min(1, w)) * (N[1] - N[0]);
-  const fw = F("w"), wv = (k) => T(k, p, j, fw);
-  const opt = J.niiskus.filter(([, y]) => y >= 100).map(([x]) => x);
-  const marg = R.marg < 90;
-  const wMin = J.niiskus[Math.max(0, J.niiskus.findIndex(([, y]) => y > 0) - 1)][0];   // below: too dry
-
-  // daily rain, mm
   const mm = paevad.map((k) => ILM("sademed", k, p) || 0), mmMax = Math.max(10, ...mm);
   const w2 = (W - 2 * pad) / (n + 1);
   const vihmaRibad = mm.map((x, kk) => x < 0.2 ? "" : `<rect x="${(xs(a + kk) - w2 / 2 + 0.5).toFixed(1)}" y="${(V[1] - x / mmMax * (V[1] - V[0])).toFixed(1)}" width="${Math.max(1, w2 - 1).toFixed(1)}" height="${(x / mmMax * (V[1] - V[0])).toFixed(1)}" class="g-vihm${v.paeva_allikas[a + kk] === "prognoos" ? " g-vihm-prog" : ""}"/>`).join("");
-
-  // warmth: topsoil of this forest type and the 5-day mean air temperature, C
-  const muld = (k) => T(k, p, j, F("mullatemp")) * v.mullatemp_skaala;
-  const ohk = (k) => { let s = 0, m = 0; for (let q = Math.max(0, k - J.algus_temp_aken + 1); q <= k; q++) { const t = ILM("temp", q, p); if (t != null) { s += t; m++; } } return m ? s / m : null; };
-  const temps = paevad.flatMap((k) => [muld(k), ohk(k)]).filter((t) => t != null);
-  const lo = Math.min(4, Math.floor(Math.min(...temps))), hi = Math.max(24, Math.ceil(Math.max(...temps)));
-  const yS = (t) => S[1] - (Math.max(lo, Math.min(hi, t)) - lo) / (hi - lo) * (S[1] - S[0]);
-  const tOpt = J.algus_temp.filter(([, y]) => y >= 100).map(([x]) => x);   // e.g. 14..22 C
-  const tMin = J.mulla_temp[Math.max(0, J.mulla_temp.findIndex(([, y]) => y > 0) - 1)][0];   // below: too cold
-  const ohkTee = paevad.filter((k) => ohk(k) != null);
-
   const progI = v.paeva_allikas.indexOf("prognoos", a);
   const progAlgus = progI >= 0 && progI <= b ? xs(progI - 0.5) : null;
   const kp = (k) => `${+v.kuupaevad[k].slice(8)}.${v.kuupaevad[k].slice(5, 7)}`;
   const tx = xs(d);
-  const soojusLause = R.soojus > 0 ? "Kuiv liivamuld soojeneb päikese käes kiiresti ja jahtub sügisel kiiresti."
-    : R.soojus < 0 ? "Märg muld soojeneb aeglaselt ja jääb suvel jahedamaks." : "";
-  return `<svg class="g" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mulla niiskus ja soojus selles metsas">
-    ${progAlgus != null ? `<rect x="${progAlgus}" y="2" width="${W - pad - progAlgus}" height="${S[1] - 2}" class="g-prognoosiala"/><text x="${(progAlgus + W - pad) / 2}" y="10" class="g-silt" text-anchor="middle">prognoos</text>` : ""}
-    <text x="${pad}" y="${N[0] - 4}" class="g-silt g-tugev">Niiskus</text>
-    ${riba(yN(opt[0]), yN(opt.at(-1)), "g-opt")}
-    ${marg ? riba(yN(opt.at(-1)), yN(1), "g-marg") : ""}
-    <line x1="${pad}" x2="${W - pad}" y1="${N[1]}" y2="${N[1]}" class="g-joon"/>
-    <line x1="${pad}" x2="${W - pad}" y1="${yN(wMin)}" y2="${yN(wMin)}" class="g-joon"/>
-    <path d="${tee((k) => yN(wv(k)))}" class="g-vesi"/>
-    <circle cx="${tx}" cy="${yN(wv(d))}" r="4" class="g-tapp g-tapp-vesi"/>
-    <text x="${pad + 2}" y="${yN(opt[0]) - 3}" class="g-silt g-halo">${Math.round(opt[0] * 100)} %</text>
-    <text x="${pad + 2}" y="${yN(wMin) - 3}" class="g-silt g-halo">${Math.round(wMin * 100)} %</text>
+  return `<svg class="g" viewBox="0 0 ${W} ${H}" role="img" aria-label="Viimase ${J.vihm_aken} päeva vihm võrreldes tavalisega: ${Math.round(sum(d))} mm, tavaline ${Math.round(norm(d))} mm">
+    ${progAlgus != null ? `<rect x="${progAlgus}" y="2" width="${W - pad - progAlgus}" height="${N[1] - 2}" class="g-prognoosiala"/><text x="${(progAlgus + W - pad) / 2}" y="10" class="g-silt" text-anchor="middle">prognoos</text>` : ""}
+    <text x="${pad}" y="${S[0] - 4}" class="g-silt g-tugev">Vihm ${J.vihm_aken} päevaga, mm</text>
+    <line x1="${pad}" x2="${W - pad}" y1="${S[1]}" y2="${S[1]}" class="g-joon"/>
+    <path d="${tee((k) => yS(norm(k)))}" class="g-ohk" stroke-dasharray="4 3"/>
+    <path d="${tee((k) => yS(sum(k)))}" class="g-vesi"/>
+    <circle cx="${tx}" cy="${yS(sum(d))}" r="4" class="g-tapp g-tapp-vesi"/>
+    <text x="${pad + 2}" y="${yS(norm(a)) - 4}" class="g-silt g-halo">tavaline ${Math.round(norm(a))}</text>
 
     ${vihmaRibad}
-    <text x="${pad + 2}" y="${V[0] + 8}" class="g-silt g-halo">vihm, kuni ${Math.round(mmMax)} mm päevas</text>
+    <text x="${pad + 2}" y="${V[0] + 8}" class="g-silt g-halo">vihm päevas, kuni ${Math.round(mmMax)} mm</text>
     <line x1="${pad}" x2="${W - pad}" y1="${V[1]}" y2="${V[1]}" class="g-joon"/>
 
-    <text x="${pad}" y="${S[0] - 4}" class="g-silt g-tugev">Soojus</text>
-    ${riba(yS(tOpt[0]), yS(Math.min(hi, tOpt.at(-1))), "g-opt")}
-    <line x1="${pad}" x2="${W - pad}" y1="${yS(tMin)}" y2="${yS(tMin)}" class="g-joon"/>
-    <line x1="${pad}" x2="${W - pad}" y1="${S[1]}" y2="${S[1]}" class="g-joon"/>
-    ${ohkTee.length > 1 ? `<path d="${ohkTee.map((k, kk) => `${kk ? "L" : "M"}${xs(k).toFixed(1)},${yS(ohk(k)).toFixed(1)}`).join("")}" class="g-ohk"/>` : ""}
-    <path d="${tee((k) => yS(muld(k)))}" class="g-muld"/>
-    <circle cx="${tx}" cy="${yS(muld(d))}" r="4" class="g-tapp g-tapp-muld"/>
-    <text x="${pad + 2}" y="${yS(tOpt[0]) - 3}" class="g-silt g-halo">${tOpt[0]} °C</text>
-    <text x="${pad + 2}" y="${yS(tMin) - 3}" class="g-silt g-halo">${tMin} °C</text>
+    <text x="${pad}" y="${N[0] - 4}" class="g-silt g-tugev">Mulla veevaru selles metsas</text>
+    <line x1="${pad}" x2="${W - pad}" y1="${N[1]}" y2="${N[1]}" class="g-joon"/>
+    <path d="${tee((k) => yN(wv(k)))}" class="g-muld"/>
+    <circle cx="${tx}" cy="${yN(wv(d))}" r="4" class="g-tapp g-tapp-muld"/>
 
-    <line x1="${tx}" x2="${tx}" y1="${N[0]}" y2="${S[1]}" class="g-tana"/>
+    <line x1="${tx}" x2="${tx}" y1="${S[0]}" y2="${N[1]}" class="g-tana"/>
     <text x="${pad}" y="${H - 3}" class="g-silt">${kp(a)}</text>
     <text x="${tx}" y="${H - 3}" class="g-silt g-tugev" text-anchor="middle">${v.kuupaevad[d] === v.tana ? "täna" : kp(d)}</text>
     ${b > d + 2 ? `<text x="${W - pad}" y="${H - 3}" class="g-silt" text-anchor="end">${kp(b)}</text>` : ""}
   </svg>
-  <div class="g-legend"><span><i class="g-l-vesi"></i>mulla veevaru (${R.nimi}, ${R.kp} mm)</span><span><i class="g-l-muld"></i>selle metsa muld</span><span><i class="g-l-ohk"></i>õhk (${J.algus_temp_aken} p keskmine)</span><span><i class="g-l-vihm"></i>vihm</span><span><i class="g-l-opt"></i>parim</span>${marg ? `<span><i class="g-l-marg"></i>liiga märg</span>` : ""}</div>
-  <p class="vaike g-markus">${VEE_KIRJELDUS[c] || ""} ${soojusLause}</p>`;
+  <div class="g-legend"><span><i class="g-l-vesi"></i>vihm ${J.vihm_aken} päevaga</span><span><i class="g-l-ohk"></i>tavaline</span><span><i class="g-l-vihm"></i>vihm päevas</span><span><i class="g-l-muld"></i>mulla veevaru ${Math.round(wv(d) * 100)}% (${R.nimi}, ${R.kp} mm)</span></div>
+  <p class="vaike g-markus">${VEE_KIRJELDUS[c] || ""} Mulla veevaru on teadmiseks, hinnet see ei muuda.</p>`;
 }
 
 const pk = (x) => String(Math.round(x));
@@ -1135,32 +1218,23 @@ function astmeriba(x, piirid) {
   return `<div class="astmeriba"><div class="aste-segmendid">${segs}<span class="aste-marker" style="left:${asend * 100}%"></span></div></div>`;
 }
 
-// mushroom time: one week back and the forecast ahead; below it, day by day, how well new
-// mushrooms can start (they are ready to pick 1-3 weeks later)
+// mushroom time: one week back and the forecast ahead
 function graafik(r, d, p, j) {
   const v = olek.vilj, aasta = v.kuupaevad[d].slice(0, 4);
   let a = d, b = d;
   while (a > 0 && d - a < 7 && v.kuupaevad[a - 1].slice(0, 4) === aasta) a--;
   while (b < v.kuupaevad.length - 1 && b - d < 10 && v.kuupaevad[b + 1].slice(0, 4) === aasta) b++;
-  const W = 320, H = 92, pad = 6, n = Math.max(1, b - a), riba = 10, alus = H - 30;
+  const W = 320, H = 80, pad = 6, n = Math.max(1, b - a), alus = H - 18;
   const xs = (k) => pad + (k - a) / n * (W - 2 * pad), ys = (val) => alus - val * (alus - 8);
   const pts = [];
   for (let k = a; k <= b; k++) pts.push([xs(k), ys(Math.min(1, hinnang(r, k)[1])), v.paeva_allikas[k] === "prognoos"]);
   const tee = (arr) => arr.map(([x, y], k) => `${k ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   const moot = pts.filter((q) => !q[2]), prog = pts.slice(Math.max(0, moot.length - 1));
   const A = olek.meta.astmed.aeg;
-  const jooned = [[A[0], "hea"], [A[1], "keskmine"]].map(([val, nimi]) =>
-    `<line x1="${pad}" x2="${W - pad}" y1="${ys(val)}" y2="${ys(val)}" class="g-joon"/><text x="${W - pad}" y="${ys(val) - 3}" class="g-silt" text-anchor="end">${nimi}</text>`).join("");
+  const jooned = [[A[0], "väga hea"], [A[1], "hea"]].map(([val, nimi]) =>
+    `<line x1="${pad}" x2="${W - pad}" y1="${ys(val)}" y2="${ys(val)}" class="g-joon"/><text x="${W - pad}" y="${ys(val) + (nimi === "hea" ? 9 : -3)}" class="g-silt g-halo" text-anchor="end">${nimi}</text>`).join("");
   const [tx, ty] = pts[d - a];
   const progAlgus = moot.length < pts.length ? moot.at(-1)[0] : null;
-  // new mushrooms: the weakest of moisture, season and warmth on each day
-  const lahtrid = [];
-  for (let k = a; k <= b; k++) {
-    const q = Math.min(...["niiskus", "hooaeg", "temperatuur"].map((f) => T(k, p, j, F(f))));
-    const c = q >= 0.8 ? "#a4432a" : q >= 0.4 ? "#e9cf8f" : "var(--pind-3)";
-    const w2 = (W - 2 * pad) / (n + 1);
-    lahtrid.push(`<rect x="${(xs(k) - w2 / 2 + 1).toFixed(1)}" y="${H - 26}" width="${(w2 - 2).toFixed(1)}" height="${riba}" rx="2" style="fill:${c};stroke:none"/>`);
-  }
   const kp = (k) => `${+v.kuupaevad[k].slice(8)}.${v.kuupaevad[k].slice(5, 7)}`;
   return `<svg class="g" viewBox="0 0 ${W} ${H}" role="img" aria-label="Seeneaeg nädal tagasi ja prognoos">
     ${progAlgus != null ? `<rect x="${progAlgus}" y="2" width="${W - pad - progAlgus}" height="${alus - 2}" class="g-prognoosiala"/><text x="${(progAlgus + W - pad) / 2}" y="12" class="g-silt" text-anchor="middle">prognoos</text>` : ""}
@@ -1169,12 +1243,11 @@ function graafik(r, d, p, j) {
     ${prog.length > 1 ? `<path d="${tee(prog)}" class="g-tee g-prognoos"/>` : ""}
     <line x1="${tx}" x2="${tx}" y1="2" y2="${alus}" class="g-tana"/>
     <circle cx="${tx}" cy="${ty}" r="4.5" class="g-tapp"/>
-    ${lahtrid.join("")}
     <text x="${pad}" y="${H - 3}" class="g-silt">${kp(a)}</text>
     <text x="${tx}" y="${H - 3}" class="g-silt g-tugev" text-anchor="middle">${v.kuupaevad[d] === v.tana ? "täna" : kp(d)}</text>
     ${b > d + 2 ? `<text x="${W - pad}" y="${H - 3}" class="g-silt" text-anchor="end">${kp(b)}</text>` : ""}
   </svg>
-  <div class="g-legend"><span><i class="g-l-joon"></i>seeni metsas</span><span><i style="background:#a4432a"></i>uued seened tekivad</span><span><i style="background:#e9cf8f"></i>vähe</span><span><i style="background:var(--pind-3)"></i>ei teki</span></div>`;
+  <div class="g-legend"><span><i class="g-l-joon"></i>seeneaeg selles metsas</span></div>`;
 }
 
 // forest waterfall: the forest points build up to 100 category by category (grey = points this
@@ -1221,26 +1294,27 @@ function kosk(r, koht) {
   <div class="g-legend"><span><i class="k-l-pluss"></i>saadud punktid</span><span><i class="k-l-kadu"></i>jääb saamata</span><span><i class="k-l-miinus"></i>võtab maha</span><span><i class="k-l-piir"></i>metsa astmete piirid</span></div>`;
 }
 
-// mushroom time: the four weather effects as bars (grey = what is missing), then the resulting
-// Aeg with the class bounds. Not a product: new mushrooms need season, moisture and warmth at the
-// same time, and survival decides how long they last
+// mushroom time as a sum: the season's share of a normal year's peak, the rain factor, the result
+// with the class bounds
 function aegKosk(d, p, j, aegV) {
-  const W = 320, L = 112, R = W - 44, rida = 19, sx = (v) => L + v / 100 * (R - L);
-  const read = seeneajaTegurid(d, p, j).map((r) => ({ nimi: TEGUR_AEG[r.nimi], v: Math.min(1, r.q) * 100, liik: "p" }));
-  read.push({ nimi: "Seeneaeg", v: Math.min(1, aegV) * 100, liik: "s" });
+  const W = 320, L = 112, R = W - 44, rida = 19, sx = (v) => L + v / 100 * (R - L), A = window.HYYF.juhend.aeg;
+  const alus = A.tipp * TV("hooaeg", d, p, j), x = TV("vihm", d, p, j), tul = Math.min(100, alus * x);
+  const read = [
+    { nimi: "Hooaeg", a: 0, b: alus, c: A.tipp, tekst: `${pk(alus)}%` },
+    { nimi: TEGUR_AEG.vihm, a: Math.min(alus, tul), b: Math.max(alus, tul), tekst: kord(x), cls: x < 1 ? "k-miinus" : "k-pluss" },
+    { nimi: "Seeneaeg", a: 0, b: Math.min(1, aegV) * 100, tekst: `${pk(Math.min(1, aegV) * 100)}%`, lopp: true },
+  ];
   const H = read.length * rida + 26;
-  const piirid = olek.meta.astmed.aeg.map((t) => `<line x1="${sx(t * 100)}" x2="${sx(t * 100)}" y1="${(read.length - 1) * rida}" y2="${H - 18}" class="k-piir"/>`).join("");
+  const piirid = olek.meta.astmed.aeg.map((t) => `<line x1="${sx(t * 100)}" x2="${sx(t * 100)}" y1="2" y2="${H - 18}" class="k-piir"/>`).join("");
   const ridu = read.map((r, k) => {
-    const y = k * rida + 4 + (r.liik === "s" ? 4 : 0), h = rida - 7, ym = y + h / 2 + 3.5;
-    const bar = r.liik === "p"
-      ? `<rect x="${sx(0)}" y="${y}" width="${sx(100) - sx(0)}" height="${h}" class="k-kadu"/><rect x="${sx(0)}" y="${y}" width="${sx(r.v) - sx(0)}" height="${h}" class="k-pluss"/>`
-      : `<line x1="0" x2="${W}" y1="${y - 4}" y2="${y - 4}" class="k-eraldus"/><rect x="${sx(0)}" y="${y}" width="${Math.max(0.5, sx(r.v) - sx(0))}" height="${h}" class="k-koht"/>`;
-    return `<text x="0" y="${ym}" class="k-nimi${r.liik === "s" ? " g-tugev" : ""}">${r.nimi}</text>${bar}
-      <text x="${W}" y="${ym}" class="k-arv${r.liik === "s" ? " g-tugev" : ""}" text-anchor="end">${pk(r.v)}%</text>`;
+    const y = k * rida + 4 + (r.lopp ? 4 : 0), h = rida - 7, ym = y + h / 2 + 3.5;
+    const jaak = r.c ? `<rect x="${sx(r.b)}" y="${y}" width="${Math.max(0, sx(r.c) - sx(r.b))}" height="${h}" class="k-kadu"/>` : "";
+    return `${r.lopp ? `<line x1="0" x2="${W}" y1="${y - 4}" y2="${y - 4}" class="k-eraldus"/>` : ""}${jaak}<rect x="${sx(r.a)}" y="${y}" width="${Math.max(0.5, sx(r.b) - sx(r.a))}" height="${h}" class="${r.lopp ? "k-koht" : r.cls || "k-pluss"}"/>
+      <text x="0" y="${ym}" class="k-nimi${r.lopp ? " g-tugev" : ""}">${r.nimi}</text><text x="${W}" y="${ym}" class="k-arv${r.lopp ? " g-tugev" : ""}" text-anchor="end">${r.tekst}</text>`;
   }).join("");
   const telg = [0, 25, 50, 75, 100].map((t) => `<text x="${sx(t)}" y="${H - 4}" class="g-silt" text-anchor="middle">${t}</text>`).join("");
   return `<svg class="g k-kosk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kuidas seeneaja hinne kokku tuleb">${piirid}${ridu}${telg}</svg>
-  <p class="vaike g-markus">Uued seened tekivad, kui hooaeg, niiskus ja soojus on korraga head; püsimine ütleb, kui kaua need metsas korjatavad on.</p>`;
+  <p class="vaike g-markus">Hooaja tipp tavalise vihmaga annab ${A.tipp}%. Tavalisest rohkem vihma tõstab, vähem langetab. Kaardi hinne segab lähedasi ilmapunkte ja metsatüüpe, seega võib see mõne protsendi erineda.</p>`;
 }
 
 async function naitaSelgitust(lnglat) {
@@ -1253,7 +1327,6 @@ async function naitaSelgitust(lnglat) {
   const kl = klassKA(koht, aegV);
   // conditions for new mushrooms: the water regime class that dominates this place
   const j = olek.klassid.map((c) => r.G.kiht["S" + c][r.i]).reduce((b, x, jj, a) => (x > a[b] ? jj : b), 0);
-  const aeg = ajaSelgitus(d, p, j);
   const { kordajad, punktid } = tegurid(r);
   const kAste = aste(koht, A.koht), aAste = aste(aegV, A.aeg);
 
@@ -1261,33 +1334,22 @@ async function naitaSelgitust(lnglat) {
   const ribad = [...kordajad.map((r) => ({ nimi: r.nimi, q: r.x, pohjus: r.pohjus })),
                  ...punktid.map((r) => ({ nimi: r.nimi, q: r.p / r.max, pohjus: r.pohjus }))];
   // one line per property (name, bar, reason cut short); a click opens the whole reason
-  const omadus = (r) => `<li tabindex="0" title="Näita põhjust"><span class="tegur">${KOSK_NIMI[r.nimi] || TEGUR_NIMI[r.nimi] || r.nimi}</span><span class="riba q-${kvaliteet(r.q)}"><span style="width:${Math.round(r.q * 100)}%"></span></span><span class="pohjus">${r.pohjus}</span></li>`;
+  const omadus = (r) => `<li tabindex="0" title="Näita põhjust"><span class="tegur">${KOSK_NIMI[r.nimi] || TEGUR_NIMI[r.nimi] || r.nimi}</span><span class="riba q-${r.kv || kvaliteet(r.q)}"><span style="width:${Math.round(r.q * 100)}%"></span></span><span class="pohjus">${r.pohjus}</span></li>`;
 
-  // where the forecast is heading, and when today's new mushrooms are ready
+  // where the forecast is heading
   const v = olek.vilj;
   let lopp = d;
   while (lopp < v.kuupaevad.length - 1 && lopp - d < 10 && v.kuupaevad[lopp + 1].slice(0, 4) === v.kuupaevad[d].slice(0, 4)) lopp++;
   const muutus = hinnang(r, lopp)[1] - aegV;
   // a past day looks ahead at measured weather, not at a forecast
   const ees = v.paeva_allikas[lopp] === "prognoos" ? "Prognoosi järgi" : `Järgmise ${lopp - d} päeva jooksul`;
-  const suund = lopp === d ? "" : muutus > 0.08 ? `${ees} seeni lisandub.` : muutus < -0.08 ? `${ees} jääb seeni vähemaks.` : `${ees} jääb seeni umbes sama palju.`;
-  const paevaNimi = v.kuupaevad[d] === v.tana ? "Täna" : `${+v.kuupaevad[d].slice(8)}. ${KUU[+v.kuupaevad[d].slice(5, 7) - 1]}`;
-  const kuupaev = (k) => {
-    const x = new Date(v.kuupaevad[d] + "T12:00");
-    x.setDate(x.getDate() + k);
-    return `${x.getDate()}.${String(x.getMonth() + 1).padStart(2, "0")}`;
-  };
-  const tekib = aeg.read.every((r) => r.v >= 0.4);
-  const korjatav = aeg.kypseb != null && tekib
-    ? `${paevaNimi} alanud seened on korjatavad umbes <b>${kuupaev(aeg.kypseb)}</b>.`
-    : aeg.kypseb == null ? "Liiga jahe – uued seened ei jõua enam küpseda." : `${paevaNimi === "Täna" ? "Täna" : paevaNimi + " –"} uusi seeni peaaegu ei teki (${aeg.read.filter((r) => r.v < 0.4).map((r) => r.sona).join(", ")}).`;
-
+  const suund = lopp === d ? "" : muutus > 0.08 ? `${ees} läheb seeneaeg paremaks.` : muutus < -0.08 ? `${ees} läheb seeneaeg kehvemaks.` : `${ees} jääb seeneaeg umbes samaks.`;
   const VAATED = { ylevaade: "Ülevaade", seened: "Seened ja ilm", arvutus: "Arvutus" };
   const vaade = VAATED[olek.kaardiVaade] && (tana || olek.kaardiVaade !== "seened") ? olek.kaardiVaade : "ylevaade";
   const valik = `<div class="segment vaade-valik" role="group" aria-label="Selgituse vaade">${Object.entries(VAATED)
     .filter(([k]) => tana || k !== "seened")
     .map(([k, nimi]) => `<button data-vaade="${k}"${k === vaade ? ' class="aktiivne"' : ""}>${nimi}</button>`).join("")}</div>`;
-  const kypsebHtml = tana ? `<p class="kypseb">${suund ? suund + " " : ""}${korjatav}</p>` : "";
+  const kypsebHtml = tana && suund ? `<p class="kypseb">${suund}</p>` : "";
 
   // overview: the two steps, then every property on one line each (no charts, little scrolling)
   const ylevaadeHtml = `
@@ -1306,15 +1368,15 @@ async function naitaSelgitust(lnglat) {
     ${kypsebHtml}
     <h3 class="sel-h">${IKOON.mets}Mets</h3>
     <ul class="omadused">${ribad.map(omadus).join("")}</ul>
-    ${tana ? `<h3 class="sel-h">${IKOON.aeg}Seeneaeg – ilma mõju</h3>
+    ${tana ? `<h3 class="sel-h">${IKOON.aeg}Seeneaeg</h3>
     <ul class="omadused">${seeneajaTegurid(d, p, j).map((r) => omadus({ ...r, nimi: TEGUR_AEG[r.nimi] })).join("")}</ul>` : ""}`;
 
-  // mushrooms and weather over time: amount of mushrooms, then moisture and warmth of this forest
+  // mushroom time and rain over time
   const seenedHtml = `
-    <h3 class="sel-h sel-h-esimene">${IKOON.aeg}Seente hulk</h3>
+    <h3 class="sel-h sel-h-esimene">${IKOON.aeg}Seeneaeg</h3>
     ${graafik(r, d, p, j)}
     ${kypsebHtml}
-    <h3 class="sel-h">Niiskus ja soojus selles metsas</h3>
+    <h3 class="sel-h">Vihm</h3>
     ${ilmaGraafik(d, p, j)}`;
 
   // how the two scores add up: forest points and multipliers, then the weather effects
@@ -1453,7 +1515,15 @@ function kohal(punktid, x) {
 }
 
 const tabel = (read, pais = ["", "punkte"]) =>
-  `<table><thead><tr><th>${pais[0]}</th><th>${pais[1]}</th></tr></thead><tbody>${read.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody></table>`;
+  `<table><thead><tr>${pais.map((t) => `<th>${t}</th>`).join("")}</tr></thead><tbody>${read.map((r) => `<tr>${r.map((t) => `<td>${t}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+// day of the year -> "15. juuni"; rain factor for q x the normal (mm), as in viljumine.py
+const LEIDE = 876;
+const aastaPaev = (n) => { const x = new Date(2026, 0, n); return `${x.getDate()}. ${KUU[x.getMonth()]}`; };
+function vihmaKordaja(norm, q, klass) {
+  const A = window.HYYF.juhend.aeg, [lo, hi] = A.vihm_piirid;
+  return Math.max(lo, Math.min(hi, Math.exp(A.vihm_kordaja * A.reziim[klass].tundlikkus * (Math.sqrt(norm * q) - Math.sqrt(norm)))));
+}
 
 const osa = (pealkiri, sisu, lahti = false) => `<details${lahti ? " open" : ""}><summary>${pealkiri}</summary>${sisu}</details>`;
 
@@ -1492,7 +1562,7 @@ function giidHtml() {
   <ul class="giid-loend giid-esimene">
     <li>Värvilised alad on metsad, kus kukeseeni tasub otsida: <b>hüüfiline</b> (roheline) on parim, siis <b>väga hea</b> (kollane) ja <b>hea</b> (oranž).</li>
     <li>Numbrid kaardil on nähtava ala parimad kohad. Vajuta metsale või numbrile – selgitus ütleb, miks see koht on hea.</li>
-    <li>All ribal vali päev: täna ja kümme päeva prognoosi. Kalendrist saab vaadata ka möödunud päevi ja „Häid metsi“ – metsa ilma ilmata.</li>
+    <li>Vali kalendrist päev: täna, kümme päeva prognoosi või mõni möödunud päev. „Head metsad“ näitab metsa ilma ilmata.</li>
   </ul>
   <h3>Kuidas hinne tekib</h3>
   <div class="valemikast">
@@ -1516,7 +1586,7 @@ function giidHtml() {
       ["savi, lubjarikas", pk(mullaP(35, 100, 60))],
       ["turvasmuld", pk(mullaP(30, 10, 100))]], ["muld (näited)", "punkte"])}
     <p class="vaike">Mulla punktid tulevad kolmest omadusest: liigniiskus (kaalub kõige rohkem), lõimis (liiv parim, savi halvim) ja happesus (happeline parim, lubjarikas ja paekivine halvem). Allikas: Maa- ja Ruumiameti mullakaart.</p>`)}
-  ${osa(`Maastiku niiskus – kuni ${max.mikroniiskus} p`, `${tabel(kover(J.twi, "", p("mikroniiskus")), ["märgumisindeks (TWI)", "punkte"])}<p class="vaike">TWI näitab kõrgusmudeli järgi, kuhu vesi koguneb: väike = seljak, kuivab kiiresti; suur = lohk või kraav, seisev vesi lämmatab seeneniidistiku. Parim on parasniiske nõlv.</p>`)}
+  ${osa(`Maastiku niiskus – kuni ${max.mikroniiskus} p`, `${tabel(kover(J.twi, "", p("mikroniiskus")), ["märgumisindeks (TWI)", "punkte"])}<p class="vaike">TWI näitab kõrgusmudeli järgi, kuhu vesi koguneb: väike = seljak või nõlv; suur = lohk või kraav, seisev vesi lämmatab seeneniidistiku. Kukeseeni leitakse rohkem seljakutelt ja nõlvadelt kui lohkudest.</p>`)}
   ${osa(`Soo serv (ökotoon) – kuni ${max.okotoon} p`, `${tabel(kover(J.okotoon, " m", p("okotoon")), ["kaugus soost/rabast", "punkte"])}<p class="vaike">Mineraalmullal mets soo või raba lähedal: puu juured saavad hapnikku, soo hoiab öise udu ja õhuniiskuse – seened ei kuiva.</p>`)}
   ${osa(`Metsamassiiv – kuni ${max.sidusus} p`, `${tabel(kover(J.sidusus, "%", p("sidusus")), [`metsa osakaal ${J.sidusus_raadius} m ümbruses`, "punkte"])}<p class="vaike">Suur katkematu mets hoiab mikrokliimat; väike tukk põllu või tee ääres kuivab kiiresti.</p>`)}
   ${osa(`Valgus maapinnal – kuni ${max.tihedus} p`, `${tabel(kover(J.tihedus, "%", p("tihedus")), ["võrastiku katvus", "punkte"])}<p class="vaike">Kõige parem on täpiline valgus. Kottpime kuusik saab vähem.</p>`)}
@@ -1528,12 +1598,11 @@ function giidHtml() {
   ${osa("Puistu vanus", `${tabel(kover(J.vanus, " a", x), ["vanus", "kordaja"])}<p class="vaike">Noored puud kulutavad süsiniku oma kasvule; seeneniidistik vajab aastakümneid, et muutuda viljakaks.</p>`)}
   ${osa("Puud olemas", `${tabel(kover(J.valgus, "%", x), ["võrastiku katvus", "kordaja"])}<p class="vaike">Katvus = kui suur osa maast on üle 5 m kõrguste puude all (lidar). Raiesmik ja lage maa ≈ 0.</p>`)}
 
-  <h3>3. Seeneaeg – kui palju seeni praegu metsas on</h3>
-  <p>Seeneaeg (0–100%) tuleb ilmast. Uued seened tekivad, kui kolm tingimust on korraga täidetud; korjatavaks saavad nad 1–3 nädala pärast ja püsivad umbes kaks nädalat.</p>
-  ${osa("Mulla niiskus", `<p>Iga päev arvutatakse mulla veevaru: vihm miinus aurumine. Sama vihm mõjub eri metsades erinevalt, sest „veeämber“ on eri suurusega: ${Object.values(A.reziim).map((r) => `${r.nimi} ${r.kp} mm`).join(", ")}.</p>${tabel(kover(A.niiskus.map(([xx, y]) => [Math.round(xx * 100), y]), "%", (y) => y + "%"), ["veevaru täidetus", "tingimus täidetud"])}`)}
-  ${osa("Hooaeg", `<p>Hooaja valmidus ütleb, kas seeneniidistik on valmis vilju kandma. Kraadipäevad (päeva keskmise temperatuuri osa üle ${nr(A.kp_alus)} °C, kokku alates 1. jaanuarist) määravad ainult <b>hooaja alguse</b>: enne ~${A.hooaeg_kp[1][0]} kraadipäeva (juuni lõpp) seeni ei teki, ~${A.hooaeg_kp.at(-1)[0]} juures (juuli keskpaik) on hooaeg täies jõus ja edasi soojus enam ei kogune. Teine pool on 6–13 nädala tagune niiskus: kuiva kevad-suvega jääb seeneniidistik nõrgemaks.</p>${tabel(kover(A.hooaeg_kp, "", (y) => y + "%"), ["kraadipäevi", "tingimus täidetud"])}`)}
-  ${osa("Soojus", `${tabel(kover(A.algus_temp, " °C", (y) => y + "%"), [`õhu temperatuur (${A.algus_temp_aken} p keskmine)`, "tingimus täidetud"])}${tabel(kover(A.mulla_temp, " °C", (y) => y + "%"), ["mulla temperatuur", "tingimus täidetud"])}<p class="vaike">Arvesse läheb mitme päeva keskmine, mitte üks päev. Mulla soojus sõltub metsast: ${Object.values(A.reziim).map((r) => `${r.nimi} ${r.mulla_aken} p keskmine${r.soojus ? `, ${r.soojus > 0 ? "+" : "−"}${nr(Math.abs(r.soojus * 10))} °C iga 10 °C õhusooja kohta üle ${nr(A.soojus_alus)} °C` : ""}`).join("; ")}. Kuiv liivamännik soojeneb päikese käes kiiresti ja hooaeg algab seal varem; märg ja varjuline mets soojeneb aeglaselt. Sügisel jaheneva mullaga uusi seeni enam ei teki – nii lõpeb hooaeg.</p>`)}
-  ${osa("Viivitus ja säilimine", `<ul class="giid-loend"><li>Seened on korjatavad ${A.viivitus_kp} kraadipäeva (üle ${nr(A.viivitus_alus)} °C) pärast vihma: soojaga ~12 päeva, jahedaga ~4 nädalat.</li><li>Valmis seentest kaob iga päev ~${A.elu}%, jahedaga ~${A.elu_jahe}%, öökülmaga pooled.</li><li>Korjatavaks loetakse ainult kuni ${A.korjatav_vanus} päeva vanad seened. Jahedaga vananevad need ${nr(A.vananemine_jahe)} korda ja öökülmaga ${nr(A.vananemine_kulm)} korda kiiremini – sügisel on vanad seened läbivettinud ja pehmed.</li><li>Seetõttu määrab ka 3 päeva prognoosi peamiselt juba möödunud ilm.</li></ul>`)}
+  <h3>3. Seeneaeg – kas praegu on hea aeg minna</h3>
+  <p>Seeneaeg (0–100%) = <b>hooaeg × vihm</b>. See on õpitud ${LEIDE} kuupäevaga kukeseeneleiust aastatel 2018–2026 (Eesti, Lõuna-Soome ja Põhja-Läti avalikud vaatlused), võrreldes päevadega, mil inimesed looduses vaatlemas käisid.</p>
+  ${osa("Hooaeg", `${tabel(A.hooaeg.filter(([, y]) => y > 0).map(([paev, y]) => [aastaPaev(paev), `${y}%`]), ["kuupäev", "osa hooaja tipust"])}<p class="vaike">Kukeseeni leitakse juuni teisest poolest novembrini. Tavalise vihmaga annab hooaja tipp seeneajaks ${A.tipp}%.</p>`, true)}
+  ${osa("Vihm", `<p>Loeb viimase ${A.vihm_aken} päeva vihm võrreldes sellega, mis selles kohas samal ajal tavaline on. Kuivas liivametsas on mõju suurem, märjas väiksem.</p>${tabel([0.25, 0.5, 1, 1.5, 2].map((q) => [`${q === 1 ? "tavaline" : `${nr(q)} × tavaline`} (${Math.round(75 * q)} mm)`, kord(vihmaKordaja(75, q, 1)), kord(vihmaKordaja(75, q, 2)), kord(vihmaKordaja(75, q, 4))]), ["vihma", "kuiv mets", "värske mets", "märg mets"])}<p class="vaike">Näide kohast, kus ${A.vihm_aken} päevaga sajab tavaliselt 75 mm.</p>`)}
+  ${osa("Kui kindel see on", `<p>Kontrollisime aastatel, mida õppimisel ei kasutatud: hooaeg ja vihm koos ennustasid leiupäevi paremini kui ainult hooaeg. Mõju on siiski väike – hea ilm tõstab võimalust, aga ei luba saaki. Leid näitab ainult, et keegi seent nägi, mitte kui palju neid oli.</p><p class="vaike">Vaatluste allikas: GBIF.org (Eesti Loodusuurijate Selts, iNaturalist, Soome seeneatlas, Observation.org jt).</p>`)}
 
   <h3>Näide</h3>
   <div class="naide">
@@ -1548,7 +1617,7 @@ function giidHtml() {
     </tbody></table>
   </div>
 
-  <p class="markus">Kõik numbrid on ekspertteadmistel põhinevad hüpoteesid. Mudelit ei ole veel päris leidudega kontrollitud.</p>`;
+  <p class="markus">Metsa hinne põhineb ekspertteadmistel. Kontrollisime seda 273 avaliku kukeseeneleiuga Eestist: kaardil olevatest leididest ligi pool on parimas kümnendikus metsast. Osalt tuleb see ka sellest, et seenelised käivadki heades metsades.</p>`;
 }
 
 // how the class bounds were chosen, with shares computed from the data on the page
@@ -1571,11 +1640,11 @@ function laved() {
   });
   const pr = (a, b) => `${Math.round(a / b * 100)}%`;
   const ay = [...aastad].sort();
-  return `<p><b>Läved ei ole mõõdetud tõenäosused.</b> Mudelit pole veel piisavalt leidudega kontrollitud, et öelda „hüüfiline = nii mitu protsenti tõenäosusega seeni“. Läved on valitud nii, et kaart saadaks inimesed vähestesse, tõeliselt headesse kohtadesse.</p>
+  return `<p><b>Läved ei ole mõõdetud tõenäosused.</b> Avalikud leiud näitavad, et kaart juhatab õigesse suunda, aga neist ei saa veel öelda „hüüfiline = nii mitu protsenti tõenäosusega seeni“. Läved on valitud nii, et kaart saadaks inimesed vähestesse, tõeliselt headesse kohtadesse.</p>
     ${tabel(ASTE_KOHT.map((n, j) => [`Mets ${n} (metsa hinne ${Math.round(A.koht[j] * 100)}+)`, `parim ${pr(mets[j], rakke)}`]), ["metsa aste", "osa kaardi metsast"])}
     <p class="vaike">Metsa astmed on seatud testala metsa jaotuse järgi, siin kogu Eesti metsa kohta: „${ASTE_KOHT[0]}“ on ainult parim ${pr(mets[0], rakke)}, „${ASTE_KOHT[1]}“ parim ${pr(mets[1], rakke)}.</p>
-    ${tabel(ASTE_AEG.map((n, jj) => [`Seeneaeg ${n} (${Math.round(A.aeg[jj] * 100)}%+)`, pr(aeg[jj], paevi)]), ["seeneaja aste", `osa juuli–septembri päevadest ${ay[0]}–${ay.at(-1)}`])}
-    <p class="vaike">Seeneaja indeks on skaleeritud nii, et tavalise hea hooaja tipp on umbes 75%. „Väga hea“ (70%+) on hea hooaja tipp, „hea“ (50%+) umbes kaks kolmandikku sellest.</p>
+    ${paevi ? tabel(ASTE_AEG.map((n, jj) => [`Seeneaeg ${n} (${Math.round(A.aeg[jj] * 100)}%+)`, pr(aeg[jj], paevi)]), ["seeneaja aste", `osa juuli–septembri päevadest ${ay.length > 1 ? `${ay[0]}–${ay.at(-1)}` : ay[0]}`]) : ""}
+    <p class="vaike">Seeneaeg on skaleeritud nii, et tavalise suve tipp on umbes ${window.HYYF.juhend.aeg.tipp}% ehk „hea“. „Väga hea“ (70%+) tähendab hooaega, kus on sadanud tavalisest rohkem.</p>
     <p class="vaike">Päris tõenäosuseks saab hinde muuta alles siis, kui leide ja tühje käike on palju – siis saab kontrollida, kui tihti tumedal alal tegelikult seeni leitakse.</p>`;
 }
 
@@ -1595,13 +1664,16 @@ const ANDMED = [
     milleks: "Valgus (kas võrastik on olemas), võra tihedus ja metsamassiiv (kui suur osa 300 m ümbrusest on mets)." },
   { nimi: "ERA5-Land", allikas: "Copernicus / ECMWF (Open-Meteo kaudu)", link: "https://open-meteo.com", litsents: "CC BY 4.0", seis: "u 11 × 6 km, ~5 p viivitusega",
     andmed: "Õhu keskmine ja miinimumtemperatuur; pinnase temperatuur",
-    milleks: "Seeneaeg: suve soojus (kraadipäevad), uute seente tekkeks piisav õhu- ja mullasoojus, küpsemise kiirus, öökülm ja jahedusega kiirem vananemine." },
+    milleks: "Mulla veevaru arvutus: lumi ja sulamine." },
   { nimi: "ERA5", allikas: "Copernicus / ECMWF (Open-Meteo kaudu)", link: "https://open-meteo.com", litsents: "CC BY 4.0", seis: "u 28 × 15 km",
-    andmed: "Sademed; potentsiaalne aurumine (ET0); suvede 2016–2025 keskmised",
-    milleks: "Iga metsatüübi mullavee varu ja kevad-suve niiskus. Kümne suve keskmise järgi viiakse iga koha ilm testala kliimasse – kuivema kliimaga paik ei jää kaardilt välja." },
+    andmed: "Sademed; potentsiaalne aurumine (ET0); suvede 2017–2026 keskmised",
+    milleks: "Seeneaeg: viimase 30 päeva vihm. Kümne suve keskmise järgi arvestatakse, mis on igas kohas tavaline – kuivema kliimaga paik ei jää kaardilt välja." },
   { nimi: "Ilmaprognoos", allikas: "Open-Meteo (riiklike ilmateenistuste mudelid)", link: "https://open-meteo.com", litsents: "CC BY 4.0", seis: "viimased 14 p ja 10 p ette",
     andmed: "Sama mis ERA5 ja ERA5-Land: temperatuur, sademed, aurumine, mulla temperatuur",
     milleks: "Viimaste päevade ilm (ERA5 jõuab kohale ~5 päevaga) ja prognoos ajateljel." },
+  { nimi: "Kukeseeneleiud", allikas: "GBIF.org", link: "https://www.gbif.org/species/5249504", litsents: "vaatluste litsentsid CC0, CC BY, CC BY-NC", seis: "2018–2026, laetud 22.12.2026",
+    andmed: "876 kuupäevaga leidu Eestist, Lõuna-Soomest ja Põhja-Lätist; samade aastate loodus- ja seenevaatluste arv päevas",
+    milleks: "Seeneaja hooaeg ja vihma mõju. Üksikuid leiukohti kaardil ei näidata." },
   { nimi: "Aluskaardid", allikas: "OpenStreetMap / OpenFreeMap, OpenTopoMap, Maa- ja Ruumiamet", link: "https://www.openstreetmap.org/copyright", litsents: "ODbL, CC BY-SA, avaandmed",
     andmed: "Teed, rajad, asulad, kõrgusjooned, ortofoto",
     milleks: "Ainult taust orienteerumiseks – hinnet ei mõjuta." },
@@ -1642,7 +1714,7 @@ const SEEN_IKOON = {
   paike: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg>',
   kalender: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
 };
-const KUUD_HOOAEG = [["mai", 0], ["juuni", 1], ["juuli", 2], ["aug", 3], ["sept", 3], ["okt", 2], ["nov", 0]];
+const KUUD_HOOAEG = [["mai", 0], ["juuni", 1], ["juuli", 3], ["aug", 3], ["sept", 3], ["okt", 2], ["nov", 1]];
 
 // short text, one paragraph per need; the season as bars by month
 function avaSeeninfo() {
@@ -1653,8 +1725,8 @@ function avaSeeninfo() {
       <li>${SEEN_IKOON.puu}<div><b>Puu</b><span>Kõige sagedamini mänd, ka kuusk ja kask. Parim on keskealine või vanem mets – noorel metsal pole seeneniidistik veel välja kujunenud.</span></div></li>
       <li>${SEEN_IKOON.muld}<div><b>Muld</b><span>Vaene, happeline ja hästi kuivendatud: liiv või saviliiv, sammal maas. Lopsakas rohi, väetatud või lubjarikas maa ja seisev vesi ei sobi.</span></div></li>
       <li>${SEEN_IKOON.paike}<div><b>Valgus</b><span>Hõre või keskmine mets, kus päike paistab laiguti maani. Kottpimedas kuusikus ja lagedal raiesmikul on seeni vähe.</span></div></li>
-      <li>${SEEN_IKOON.vihm}<div><b>Soe suvi ja vihm</b><span>Seeneniidistik vajab sooja suve ja niisket mulda. Pärast korralikku vihma tulevad seened 1–3 nädalaga – jahedaga kauem.</span></div></li>
-      <li>${SEEN_IKOON.kalender}<div><b>Hooaeg</b><span>Juulist oktoobrini, kõige rohkem augustis ja septembris. Seened kasvavad aeglaselt ja püsivad metsas nädalaid.</span>${kuud}</div></li>
+      <li>${SEEN_IKOON.vihm}<div><b>Soe suvi ja vihm</b><span>Seeneniidistik vajab sooja suve ja niisket mulda. Vihmase kuu järel leitakse kukeseeni rohkem, kuiva kuu järel vähem.</span></div></li>
+      <li>${SEEN_IKOON.kalender}<div><b>Hooaeg</b><span>Juuni teisest poolest novembri alguseni, kõige rohkem juulist septembrini. Seened kasvavad aeglaselt ja püsivad metsas nädalaid.</span>${kuud}</div></li>
     </ul>`;
   document.getElementById("seeninfo").showModal();
 }
@@ -1706,7 +1778,7 @@ function valiReziim(r) {
   if (muutus) { peidaSelgitus(); if (olek.vilj) joonista(); }
 }
 
-const map = new maplibregl.Map({ container: "kaart", style: ALUS_STIIL, center: [25.0, 58.6], zoom: 6.5, maxZoom: 17,
+const map = looKaart({ container: "kaart", style: ALUS_STIIL, center: [25.0, 58.6], zoom: 6.5, maxZoom: 17,
   attributionControl: { compact: true },
   // MapLibre's own buttons speak Estonian too
   locale: { "NavigationControl.ZoomIn": "Suumi sisse", "NavigationControl.ZoomOut": "Suumi välja",
@@ -1715,8 +1787,28 @@ const map = new maplibregl.Map({ container: "kaart", style: ALUS_STIIL, center: 
     "AttributionControl.MapFeedback": "Tagasiside kaardi kohta", "Map.Title": "Kaart", "Marker.Title": "Kaardimärk",
     "Popup.Close": "Sulge", "ScaleControl.Meters": "m", "ScaleControl.Kilometers": "km",
     "FullscreenControl.Enter": "Täisekraan", "FullscreenControl.Exit": "Välju täisekraanist" } });
+// the map needs WebGL: say so when the browser has none, instead of an empty page
+function looKaart(valikud) {
+  try { return new maplibregl.Map(valikud); }
+  catch (e) {
+    document.getElementById("kokkuvote").innerHTML = "<b>Kaarti ei saa selles brauseris näidata.</b> Uuenda brauserit või lülita sisse graafikakiirendus (WebGL).";
+    throw e;
+  }
+}
+// OpenFreeMap does not answer: an empty style with the Estonian map (raster) under the mushroom
+// layer, so a fault of the basemap never hides the forecast
+let stiilKaes = false;
+function varuAluskaart() {
+  if (stiilKaes || olek.varuAlus) return;
+  olek.varuAlus = true;
+  map.setStyle({ version: 8, sources: {}, layers: [{ id: "taust", type: "background", paint: { "background-color": "#eef0e6" } }] }, { diff: false });
+}
+map.on("error", varuAluskaart);
+setTimeout(varuAluskaart, 8000);
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false, fitBoundsOptions: { maxZoom: 13 } }), "bottom-right");
+const asukohaNupp = new maplibregl.GeolocateControl({ trackUserLocation: false, fitBoundsOptions: { maxZoom: 13 } });
+asukohaNupp.on("geolocate", (e) => { olek.asukoht = [e.coords.longitude, e.coords.latitude]; });
+map.addControl(asukohaNupp, "bottom-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 // attribution starts collapsed to its (i) button, so it does not cover the map on phones
 const kitsasAllikad = () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
@@ -1781,7 +1873,15 @@ async function alusta() {
   valiKuupaev(paev);
 }
 map.once("style.load", () => {
+  stiilKaes = true;
   lisaAluskaardid();
+  if (olek.varuAlus) {
+    valiAluskaart("kaart");
+    document.querySelectorAll("#aluskaart button[data-kiht]").forEach((b) => {
+      b.classList.toggle("aktiivne", b.dataset.kiht === "kaart");
+      if (b.dataset.kiht === "loodus") b.hidden = true;
+    });
+  }
   lisaPiirjooneKihid();
   alusta();
 });

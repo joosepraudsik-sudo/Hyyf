@@ -11,6 +11,7 @@ Run: uv run python -I skriptid/kasvukoht.py
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 import geopandas as gpd
@@ -25,7 +26,7 @@ import parameetrid as P  # noqa: E402
 from ala import TESTALA  # noqa: E402
 from ilmavork import ilmaruut  # noqa: E402
 
-YEAR = 2026
+YEAR = date.today().year
 
 
 def interp(x, table):
@@ -92,9 +93,9 @@ def stand_table(ala=TESTALA, st=None, el=None):
 
 # ---------- soil ----------
 
-COARSE = re.compile(r"^((v°|k°|kr|kb|ck|dk|pk|lu|v|r|k|p|d|\+)\d?)+")
-CARBONATE = re.compile(r"^(v(?!°)|k(?!°)|r|pk|p|lu|\+)")
-FINE = re.compile(r"^(plsl|tsl|tls|pl|sl|ls|l|s|t)")
+COARSE = re.compile(r"^((v°|k°|kr|kb|ck|dk|pk|lu|v|r|k|p(?!l)|d|\+)\d?)+")   # p = shingle, but pl = fine sand
+CARBONATE = re.compile(r"^(v(?!°)|k(?!°)|r|pk|p(?!l)|lu|\+)")
+FINE = re.compile(r"^(plsl|tpl|tsl|tls|pl|sl|ls|l|s|t)")
 
 
 def texture_score(formula):
@@ -113,7 +114,7 @@ def texture_score(formula):
 def soil_name_scores(sif):
     if not isinstance(sif, str) or not sif:
         return 0.8, 0.9
-    if sif[0] in "MSRT":
+    if sif[0] in "MSRT" or re.match(r"A[a-z]*M", sif):   # AM, ArM: floodplain and shore peat
         wet = P.MULD_TURVAS
     elif sif[0] == "G":
         wet = P.MULD_GLEI

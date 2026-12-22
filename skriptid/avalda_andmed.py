@@ -26,13 +26,14 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 EESTI = BASE / "leht" / "andmed" / "eesti"
 ILM = BASE / "andmed" / "eesti" / "ilm"
-ILMA_FAILID = ("ilm.json.gz", "ilm.bin.gz", "avaleht.json.gz", "avaleht.bin.gz")   # daily, written by the workflow
 MAX_FAIL = 25 * 1024 * 1024                         # Cloudflare Pages: 25 MiB per file
 
 
 def andmed_failid():
-    files = [f for f in EESTI.rglob("*.gz") if f.parent != EESTI or f.name not in ILMA_FAILID]
+    # only the files the page needs, by name: the branch is public, and a stray file in the folder
+    # (once the user's own spots, kohad.json.gz) must never go along
     need = [EESTI / "indeks.json.gz", EESTI / "ylevaade.bin.gz"]
+    files = [f for f in need if f.exists()] + [f for k in ("kaart", "info") for f in (EESTI / k).glob("*.gz")]
     missing = [f.name for f in need if not f.exists()]
     if missing or not any((EESTI / "kaart").glob("*.gz")):
         raise SystemExit(f"Puudu: {missing or 'kaart/'} - käivita enne eksport_eesti.py")

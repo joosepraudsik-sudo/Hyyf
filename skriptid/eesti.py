@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 import traceback
+from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -126,6 +127,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("lehed", nargs="*", help="only these sheets (default: all with forest)")
     ap.add_argument("--too", type=int, default=4, help="parallel processes")
+    ap.add_argument("--uuesti", metavar="KUUPÄEV", help="compute again every sheet finished before this moment "
+                    "(e.g. 2026-12-22T19:00, after a change of the site model); run again with the same value to resume")
     a = ap.parse_args()
 
     if not ELEMENDID.exists():
@@ -134,7 +137,8 @@ def main():
     counts = json.loads(LEHED_JSON.read_text())
     bboxes = dict(sheets())
     lehed = a.lehed or sorted(k for k, n in counts.items() if n)
-    todo = [s for s in lehed if not valmis(s)]
+    piir = datetime.fromisoformat(a.uuesti).timestamp() if a.uuesti else 0
+    todo = [s for s in lehed if not valmis(s) or (VALJUND / f"sobivus_{s}.tif").stat().st_mtime < piir]
     print(f"Lehti {len(lehed)}, arvutada {len(todo)}, protsesse {a.too}")
     vead = []
     t0 = time.time()

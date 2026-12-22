@@ -1,7 +1,7 @@
-"""Dynamic moisture and fruiting model for harilik kukeseen.
+"""Mushroom time of harilik kukeseen from the season and the rain of the last 30 days.
 
-For every weather point and water regime class: daily soil water bucket, season readiness,
-initiation after wetting, thermal-time delay to mature fruit bodies, and their survival.
+For every weather point and water regime class: the season curve learned from public finds, the
+rain factor (30 days against the normal of the place) and the soil water bucket.
 Output: valjund/viljumine_5458.csv (long format, one row per date x point x class).
 
 Run: uv run python -I skriptid/viljumine.py
@@ -66,18 +66,11 @@ def load_weather(point, wx_dir=WX, era5_point=None, land_point=None):
 
 
 def kohanda(wx, k):
-    """Weather of a place mapped into the reference climate (parameetrid.KLIIMA_*): rain and ET0
-    scaled, temperatures for the season and initiation shifted by the monthly difference of the
-    normals (mid-month values, linear in between, constant before May / after September).
-    k: one node of kliima.json. The real values stay in p, et0, t, tmuld."""
+    """Rain and ET0 of a place scaled into the reference climate (parameetrid.KLIIMA_*).
+    k: one node of kliima.json. The real values stay in p and et0."""
     wx = wx.copy()
     wx["p_m"] = wx["p"] * k["kP"]
     wx["et0_m"] = wx["et0"] * k["kE"]
-    months = sorted(int(m) for m in k["dT"])
-    mid = pd.to_datetime([f"2001-{m:02d}-15" for m in months]).dayofyear
-    shift = np.interp(wx.index.dayofyear, mid, [k["dT"][str(m)] if str(m) in k["dT"] else k["dT"][m] for m in months])
-    wx["t_m"] = wx["t"] + shift
-    wx["tmuld_m"] = wx["tmuld"] + shift
     return wx
 
 
@@ -106,73 +99,25 @@ def water_balance(wx, regime):
 
 
 def simulate(wx, regime):
+    """Mushroom time of one weather point and water regime class: season x rain of the last 30 days
+    against the normal (parameetrid: Aeg v2). w is the soil water, for the place card only."""
     r = P.VEEREZIIM[regime]
-    t, tmin = wx["t"].to_numpy(), wx["tmin"].to_numpy()
-    # season and initiation on the temperature mapped into the reference climate (kohanda);
-    # ripening, survival, frost and ageing on the real one
-    t_m = wx.get("t_m", wx["t"]).to_numpy()
-    w = water_balance(wx, regime)
-    moist = interp(w, P.NIISKUS + [(1.0, r["marg"])])
-
-    # season: degree days since 1 Jan and earlier moisture
-    gdd = pd.Series(np.maximum(t_m - P.KRAADIPAEV_ALUS, 0), index=wx.index)
-    gdd = gdd.groupby(wx.index.year).cumsum().to_numpy()
-    back_from, back_to = P.HOOAEG_NIISKUS_AKEN
-    # at least the regional (fresh forest) memory; wet sites keep their own groundwater-fed one
-    w_ref = w if regime == P.HOOAEG_NIISKUS_KLASS else np.maximum(w, water_balance(wx, P.HOOAEG_NIISKUS_KLASS))
-    w_past = pd.Series(w_ref).rolling(back_from - back_to, min_periods=1).mean().shift(back_to).bfill()
-    season = interp(gdd, P.HOOAEG_KP) * interp(w_past.to_numpy(), P.HOOAEG_NIISKUS)
-
-    # initiation: wetting pulse or sustained moisture
-    dw = w - np.concatenate([np.full(3, w[0]), w[:-3]])
-    pulse = np.clip(dw / P.TOUKE_DW, 0, 1)
-    # warmth over the last days, not one day; the topsoil of this forest type warms and cools
-    # faster (dry sand) or slower (wet, peat) than the regional model soil
-    air_t = pd.Series(t_m).rolling(P.ALGUS_TEMP_AKEN, min_periods=1).mean().to_numpy()
-    soil_t = wx.get("tmuld_m", wx["tmuld"]).rolling(r["mulla_aken"], min_periods=1).mean().to_numpy()
-    soil_t = soil_t + r["soojus"] * np.maximum(air_t - P.SOOJUS_ALUS, 0)
-    temp = interp(air_t, P.ALGUS_TEMP) * interp(soil_t, P.MULLA_TEMP)
-    init = np.maximum(pulse, P.TOUKE_PUSIV) * moist * temp * season
-
-    # thermal-time delay to mature fruit bodies
-    ct = np.cumsum(np.maximum(t - P.VIIVITUS_ALUS, 0))
-    mature_day = np.searchsorted(ct, ct + P.VIIVITUS_KP)
-    arrivals = np.zeros(len(t))
-    ok = (mature_day < len(t)) & (mature_day - np.arange(len(t)) <= P.VIIVITUS_MAX)
-    np.add.at(arrivals, mature_day[ok], init[ok])
-
-    # days until primordia started on each day are ready to pick; past the end of the data
-    # the remaining thermal time is spread over the mean of the last 7 days. NaN = never (too cold)
-    dd = np.maximum(t - P.VIIVITUS_ALUS, 0)
-    tail = max(dd[-7:].mean(), 0.1)
-    days = np.where(mature_day < len(t), mature_day - np.arange(len(t)),
-                    (len(t) - 1 - np.arange(len(t))) + (ct + P.VIIVITUS_KP - ct[-1]) / tail)
-    ready_in = np.where(days <= P.VIIVITUS_MAX, days, np.nan)
-
-    # standing crop of fruit bodies
-    surv = np.where(w < 0.2, P.ELU_POUD, P.ELU_PAEV)
-    surv = np.where(t < P.JAHE_PIIR, np.minimum(surv, P.ELU_JAHE), surv)
-    surv = surv * np.where(tmin < P.KULM_PIIR, P.ELU_KULM, 1.0)
-    # each day's arrivals form a cohort that shrinks with survival and ages (faster when cool or
-    # frosty); only cohorts up to KORJATAV_VANUS days old are pickable
-    aging = np.where(tmin < P.KULM_PIIR, P.VANANEMINE_KULM, np.where(t < P.JAHE_PIIR, P.VANANEMINE_JAHE, 1.0))
-    crop = np.empty(len(t))
-    cohorts = []   # [amount, age]
-    for i in range(len(t)):
-        for c in cohorts:
-            c[0] *= surv[i]
-            c[1] += aging[i]
-        cohorts = [c for c in cohorts if c[1] <= P.KORJATAV_VANUS and c[0] > 1e-4]
-        if arrivals[i] > 0:
-            cohorts.append([arrivals[i], 0.0])
-        crop[i] = sum(c[0] for c in cohorts)
+    doy = wx.index.dayofyear.to_numpy()
+    season = interp(doy, P.HOOAEG)
+    p_m = wx.get("p_m", wx["p"])
+    aken = dict(window=P.VIHM_AKEN, min_periods=P.VIHM_AKEN)
+    rain_m, rain = p_m.rolling(**aken).sum(), wx["p"].rolling(**aken).sum()
+    norm = interp(doy, P.VIHM_NORM)
+    # days before a full window: no judgement on the rain
+    diff = np.nan_to_num(np.sqrt(rain_m.clip(lower=0).to_numpy()) - norm)
+    factor = np.clip(np.exp(P.VIHM_KORDAJA * r["tundlikkus"] * diff), *P.VIHM_PIIRID)
+    scale = (p_m.sum() / wx["p"].sum()) if wx["p"].sum() > 0 else 1.0     # local mm -> reference mm
     return pd.DataFrame({
-        "w": w, "niiskus": moist, "hooaeg": season, "temperatuur": temp, "algus": init, "kypseb": ready_in, "saak": crop,
-        "indeks": np.minimum(1, crop / P.INDEKS_SKAALA),
-        # weather of the point, for the place card (same for every class)
-        "sademed": wx["p"].to_numpy(), "temp": t, "tmin": tmin, "kp": gdd,
-        # this forest type: 5-day air and topsoil temperature, daily survival of fruit bodies
-        "ohutemp": air_t, "mullatemp": soil_t, "sailimine": surv,
+        "indeks": np.clip(P.AEG_TIPP * season * factor, 0, 1),
+        "hooaeg": season, "vihm": factor, "w": water_balance(wx, regime),
+        # rain of the window and its normal in the place's own mm, for the place card
+        "vihm30": rain.fillna(0).to_numpy(), "vihm30_norm": norm ** 2 / scale,
+        "sademed": wx["p"].to_numpy(),
     }, index=wx.index)
 
 

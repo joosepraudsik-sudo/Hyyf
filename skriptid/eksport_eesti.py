@@ -3,10 +3,13 @@
 leht/andmed/eesti/
   indeks.json.gz      meta, sheet list (corners, weather nodes), overview grid, guide
   ilm.json.gz         dates, sources, weather per day and node (same fields as eksport.py)
-  ilm.bin.gz          uint8 [day][node][class][field]
+  ilm.bin.gz          uint8 [field][node][class][day] ("paigutus": "vpkd" in ilm.json; packs a third
+                      smaller than day by day, the page turns it back)
   ylevaade.bin.gz     overview for small zoom: Web Mercator grid of YLE_M (about 260 m on the ground),
-                      per cell the mean S_c of its good forest (Koht >= the lowest forest step), the
-                      number of such 50 m cells and the weather node of the best one
+                      per cell the number of its good 50 m cells (Koht >= the lowest forest step) and
+                      the weather node of the best one; then the mean S_c and count per forest step
+                      (KLASS_KOHT), so the page can class each step on its own (a plain mean hid
+                      small excellent patches from afar); the page works out the overall mean itself
   kaart/<leht>.bin.gz map layers S_c and weather node (local index into the sheet's list, 255 = none),
                       208 x 208 cells: the sheet's 200 x 200 plus VARU cells from the neighbours, so
                       the smoothed drawing has no seams at sheet edges
@@ -40,7 +43,7 @@ from pyproj import Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parameetrid as P  # noqa: E402
-from eksport import (CLASSES, MONTHS, MULLATEMP_SKAALA, TIME_COLS, WEB, block_mean,  # noqa: E402
+from eksport import (CLASSES, MONTHS, SKAALA, TIME_COLS, WEB, aja_juhend, block_mean,  # noqa: E402
                      block_mode, guide, soil_text, to_u8)
 from ilmavork import ILM, PUNKTID, VALJUND  # noqa: E402
 from kasvukoht import forest_share, stand_table  # noqa: E402
@@ -118,8 +121,12 @@ def leht_valja(leht, bbox, nodes, site_names, yle):
     forest = ~np.isnan(suit)
     s_c = [neighbourhood(np.where(forest & (regime == c), suit, 0), forest) for c in CLASSES]
     shown = np.isfinite(s_c[0])
-    centre = node[BLOCK // 2::BLOCK, BLOCK // 2::BLOCK][:shown.shape[0], :shown.shape[1]]
-    centre = np.where(shown, centre, 0)
+    # weather node of each 50 m cell: its centre 10 m cell, or when that is not forest (the node
+    # rasters hold nodes only on forest since the kasvukoht runs of 5.12.2026) any forest cell of it
+    h, w = shown.shape
+    centre = node[BLOCK // 2::BLOCK, BLOCK // 2::BLOCK][:h, :w]
+    block_max = node[:h * BLOCK, :w * BLOCK].reshape(h, BLOCK, w, BLOCK).max(axis=(1, 3))
+    centre = np.where(shown, np.where(centre > 0, centre, block_max), 0)
 
     # map file: the sheet with VARU cells around it
     cut = (slice(mb - VARU, mb + nb + VARU),) * 2
@@ -213,10 +220,9 @@ def ilm(nodes):
     days = cube.index
     arr = np.stack([cube[col].reindex(columns=pd.MultiIndex.from_product([nodes, CLASSES])).to_numpy()
                     .reshape(len(days), len(nodes), len(CLASSES)) for col in TIME_COLS], axis=-1)
-    k = TIME_COLS.index("kypseb")
-    arr[..., k] = np.where(np.isnan(arr[..., k]), 255, np.minimum(arr[..., k], 254)) / 255
-    arr[..., TIME_COLS.index("mullatemp")] /= MULLATEMP_SKAALA
-    gz(OUT / "ilm.bin.gz", to_u8(arr).tobytes())
+    for col, m in SKAALA.items():
+        arr[..., TIME_COLS.index(col)] /= m
+    gz(OUT / "ilm.bin.gz", np.ascontiguousarray(to_u8(arr).transpose(3, 1, 2, 0)).tobytes())
     source = fr.groupby("kuupaev")["allikas"].agg(lambda s: s.mode()[0]).reindex(days)
     first = fr[fr["klass"] == CLASSES[0]]
     meta = ILM / "prognoos.json"
@@ -234,11 +240,12 @@ def ilm(nodes):
         "ilmapunktid": [int(x) for x in nodes],
         "klassid": CLASSES,
         "valjad": TIME_COLS,
+        "paigutus": "vpkd",
         "ilm": {col: np.round(first.pivot_table(index="kuupaev", columns="punkt", values=col)
                               .reindex(index=days, columns=nodes).to_numpy(), nd).tolist()
-                for col, nd in (("sademed", 1), ("temp", 1), ("tmin", 1), ("kp", 0))},
-        "mullatemp_skaala": MULLATEMP_SKAALA,
-        "kypseb_markus": "kypseb: paevi kuni korjatav = vaartus*255, 255 = ei kupse (liiga jahe)",
+                for col, nd in (("sademed", 1),)},
+        "skaala": SKAALA,
+        "juhend_aeg": aja_juhend(),      # with the weather, so page and model never disagree
     }
     gz(OUT / "ilm.json.gz", json.dumps(out, separators=(",", ":")).replace("NaN", "null"))
     return len(days)
@@ -297,8 +304,10 @@ def main():
     y0, y1 = math.floor(min(my) / YLE_M) * YLE_M, math.ceil(max(my) / YLE_M) * YLE_M
     yle = {"x0": x0, "y1": y1, "laius": int((x1 - x0) // YLE_M), "korgus": int((y1 - y0) // YLE_M)}
     W, H = yle["laius"], yle["korgus"]
-    S_sum = np.zeros((len(CLASSES), H, W))
     count = np.zeros((H, W), np.int32)
+    nas = len(P.KLASS_KOHT)
+    S_sum_a = np.zeros((nas, len(CLASSES), H, W), np.float32)   # per forest step
+    count_a = np.zeros((nas, H, W), np.int32)
     best = np.zeros((H, W))
     best_node = np.zeros((H, W), np.int64)
 
@@ -309,26 +318,32 @@ def main():
         for i, (leht, entry, cells) in enumerate(ex.map(too, jobs, chunksize=2), 1):
             entries.append(entry)
             for cy, cx, s, k, nd in cells:
-                S_sum[:, cy, cx] += s
                 count[cy, cx] += 1
+                g = next(j for j, t in enumerate(P.KLASS_KOHT) if k >= t)
+                S_sum_a[g, :, cy, cx] += s
+                count_a[g, cy, cx] += 1
                 if k > best[cy, cx]:
                     best[cy, cx], best_node[cy, cx] = k, nd
             if i % 25 == 0 or i == len(jobs):
                 print(f"  {i}/{len(jobs)} lehte, {time.time() - t0:.0f} s")
 
-    with np.errstate(invalid="ignore"):
-        S_mean = np.where(count > 0, S_sum / np.maximum(count, 1), 0)
     node_idx = {int(x): k for k, x in enumerate(nodes)}
     nd = np.vectorize(lambda v: node_idx.get(int(v), 65535), otypes=[np.uint16])(best_node)
     nd[count == 0] = 65535
-    yle_bytes = (np.stack([to_u8(s) for s in S_mean]).tobytes() + np.minimum(count, 255).astype(np.uint8).tobytes()
-                 + nd.astype("<u2").tobytes())
+    with np.errstate(invalid="ignore"):
+        S_mean_a = np.where(count_a[:, None] > 0, S_sum_a / np.maximum(count_a[:, None], 1), 0)
+    yle_bytes = (np.minimum(count, 255).astype(np.uint8).tobytes()
+                 + nd.astype("<u2").tobytes()
+                 + b"".join(np.stack([to_u8(s) for s in S_mean_a[g]] + [np.minimum(count_a[g], 255).astype(np.uint8)]).tobytes()
+                            for g in range(nas)))
     gz(OUT / "ylevaade.bin.gz", yle_bytes)
     merc_ll = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
     (lw, lt), (le, lb) = merc_ll.transform(x0, y1), merc_ll.transform(x1, y0)
     yle.update({"nurgad": [[lw, lt], [le, lt], [le, lb], [lw, lb]], "ruut_m": YLE_M,
-                "kihid": [f"S{c}" for c in CLASSES] + ["rakke", "ilmapunkt"],
-                "markus": "S_c = hea metsa (Koht >= madalaim metsa aste) 50 m ruutude keskmine, rakke = nende arv (0,25 ha), ilmapunkt uint16 LE"})
+                "kihid": ["rakke", "ilmapunkt"],
+                "astmed": [[f"S{c}_{g}" for c in CLASSES] + [f"rakke_{g}"] for g in range(nas)],
+                "markus": "rakke = hea metsa (Koht >= madalaim metsa aste) 50 m ruutude arv (0,25 ha), ilmapunkt uint16 LE; siis "
+                          "iga metsa astme (KLASS_KOHT) kohta S_c keskmine S_c_<aste> ja arv rakke_<aste> (uint8)"})
 
     indeks = {
         "nimi": "Kogu Eesti",

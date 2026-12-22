@@ -47,9 +47,10 @@ def main():
     W, H, n = Y["laius"], Y["korgus"], Y["laius"] * Y["korgus"]
     nk = len(v["klassid"])
     yle = np.frombuffer(lae("ylevaade.bin.gz"), np.uint8)
-    S = yle[:nk * n].reshape(nk, n).astype(np.float32) / 255
-    rakke = yle[nk * n:(nk + 1) * n].astype(np.float32)
-    solm = np.frombuffer(yle[(nk + 1) * n:(nk + 3) * n].tobytes(), "<u2")
+    rakke = yle[:n].astype(np.float32)
+    solm = np.frombuffer(yle[n:3 * n].tobytes(), "<u2")
+    astmed = yle[3 * n:].reshape(-1, nk + 1, n).astype(np.float32)          # per forest step: S_c ..., count
+    S = (astmed[:, :nk] * astmed[:, nk:]).sum(0) / np.maximum(astmed[:, nk].sum(0), 1) / 255
 
     on = (rakke > 0) & (solm != 65535)
     cells = np.nonzero(on)[0]
@@ -57,7 +58,7 @@ def main():
     k_aste = aste(koht, A["koht"])
 
     D, P, F = len(v["kuupaevad"]), len(v["ilmapunktid"]), len(v["valjad"])
-    aeg = np.frombuffer(lae("ilm.bin.gz"), np.uint8).reshape(D, P, nk, F)
+    aeg = np.frombuffer(lae("ilm.bin.gz"), np.uint8).reshape(F, P, nk, D).transpose(3, 1, 2, 0)
     fi = v["valjad"].index("indeks")
 
     Wd, Hd = -(-W // K), -(-H // K)

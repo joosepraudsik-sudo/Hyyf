@@ -12,7 +12,7 @@ index.html is opened straight from disk (file:// blocks fetch):
   rakud      base64 uint8, bands x rows x cols (see meta.kihid)
   eraldised  stand table referenced by the "eraldis" bands: koosseis, vanus, kasvukoht
   mullad     soil table referenced by the "muld" bands: short description
-  viljumine  dates, points, base64 uint8 [day][point][class][indeks, niiskus, w, hooaeg, temperatuur]
+  viljumine  dates, points, base64 uint8 [day][point][class][TIME_COLS]
 
 Other areas (e.g. a small test window, skriptid/proovala.py) call main() with their own area,
 weather points and an optional inner box to cut out (computed with a margin against edge effects).
@@ -40,11 +40,11 @@ from soojuskaart import BLOCK, MIN_FOREST, RES, nearest_point, neighbourhood  # 
 BASE = Path(__file__).resolve().parent.parent
 WEB = BASE / "leht" / "andmed"
 CLASSES = sorted(P.VEEREZIIM)
-MONTHS = (6, 11)   # June..November (the season ends in October, forecast may reach into November)
-TIME_COLS = ["indeks", "niiskus", "w", "hooaeg", "temperatuur", "kypseb", "mullatemp", "sailimine"]
-MULLATEMP_SKAALA = 30   # mullatemp is exported as C / 30 (0..30 C in one byte)
+MONTHS = (6, 11)   # June..November
+TIME_COLS = ["indeks", "hooaeg", "vihm", "w", "vihm30", "vihm30_norm"]
+SKAALA = {"vihm": 1.5, "vihm30": 255, "vihm30_norm": 255}   # one byte holds 0..this (others 0..1)
 
-LOIMIS_NIMI = {"l": "liiv", "pl": "peenliiv", "sl": "saviliiv", "plsl": "saviliiv", "tsl": "saviliiv",
+LOIMIS_NIMI = {"l": "liiv", "pl": "peenliiv", "tpl": "peenliiv", "sl": "saviliiv", "plsl": "saviliiv", "tsl": "saviliiv",
                "ls": "liivsavi", "tls": "liivsavi", "s": "savi", "t": "turvas"}
 
 
@@ -78,7 +78,7 @@ def block_mode(a, forest):
 def soil_text(sif, loimis):
     sif = sif if isinstance(sif, str) else ""
     parts = []
-    if sif[:1] in ("M", "S", "R"):
+    if sif[:1] in ("M", "S", "R") or re.match(r"A[a-z]*M", sif):
         parts.append("turvasmuld")
     elif sif[:1] == "G":
         parts.append("gleimuld (märg)")
@@ -91,12 +91,12 @@ def soil_text(sif, loimis):
     if isinstance(loimis, str) and loimis:
         words = []
         for part in loimis.split("/")[:2]:
-            m = re.search(r"(plsl|tsl|tls|pl|sl|ls|l|s|t)", re.sub(r"^((v°|k°|kr|kb|ck|dk|pk|lu|v|r|k|p|d|\+)\d?)+", "", part))
+            m = re.search(r"(plsl|tpl|tsl|tls|pl|sl|ls|l|s|t)", re.sub(r"^((v°|k°|kr|kb|ck|dk|pk|lu|v|r|k|p(?!l)|d|\+)\d?)+", "", part))
             if m and LOIMIS_NIMI[m.group(1)] not in words:
                 words.append(LOIMIS_NIMI[m.group(1)])
         if words:
             parts.append("/".join(words))
-        if re.search(r"(^|/)(v(?!°)|k(?!°)|r|pk|p|lu|\+)", loimis):
+        if re.search(r"(^|/)(v(?!°)|k(?!°)|r|pk|p(?!l)|lu|\+)", loimis):
             parts.append("paekivine")
     return f"{sif} · " + ", ".join(parts) if parts else sif
 
@@ -104,6 +104,16 @@ def soil_text(sif, loimis):
 PUUD = {"MA": "mänd", "KU": "kuusk", "KS": "kask", "TA": "tamm", "LH": "lehis", "HB": "haab",
         "NU": "nulg", "TS": "ebatsuuga", "SD": "seedermänd", "PN": "pärn", "SA": "saar", "VA": "vaher",
         "JA": "jalakas", "LV": "hall lepp", "LM": "sanglepp", "RE": "remmelgas", "PP": "pappel"}
+
+
+def aja_juhend():
+    """Parameters of the mushroom time for the page (daily with the weather: same code version)."""
+    pts = lambda table: [[x, round(y * 100)] for x, y in table]
+    return {
+        "hooaeg": pts(P.HOOAEG), "tipp": round(P.AEG_TIPP * 100),
+        "vihm_aken": P.VIHM_AKEN, "vihm_kordaja": P.VIHM_KORDAJA, "vihm_piirid": P.VIHM_PIIRID,
+        "reziim": {k: {"nimi": v["nimi"], "kp": v["kp"], "tundlikkus": v["tundlikkus"]} for k, v in P.VEEREZIIM.items()},
+    }
 
 
 def guide(site_names):
@@ -135,19 +145,7 @@ def guide(site_names):
         "muld_astmed": P.MULD_ASTMED,
         "muld_hape": [["leetunud (happeline)", round(P.MULD_HAPE["L"] * 100)], ["leetjas", round(P.MULD_HAPE["KI"] * 100)],
                       ["lubjarikas", round(P.MULD_HAPE["K"] * 100)]],
-        "aeg": {
-            "algus_temp": pts(P.ALGUS_TEMP), "mulla_temp": pts(P.MULLA_TEMP), "mulla_temp_aken": P.MULLA_TEMP_AKEN, "soojus_alus": P.SOOJUS_ALUS,
-            "algus_temp_aken": P.ALGUS_TEMP_AKEN, "elu_poud": round((1 - P.ELU_POUD) * 100),
-            "hooaeg_kp": pts(P.HOOAEG_KP), "kp_alus": P.KRAADIPAEV_ALUS,
-            "niiskus": pts(P.NIISKUS), "viivitus_kp": P.VIIVITUS_KP, "viivitus_alus": P.VIIVITUS_ALUS,
-            "viivitus_max": P.VIIVITUS_MAX, "elu": round((1 - P.ELU_PAEV) * 100), "elu_jahe": round((1 - P.ELU_JAHE) * 100),
-            "jahe": P.JAHE_PIIR, "kulm": P.KULM_PIIR,
-            "korjatav_vanus": P.KORJATAV_VANUS, "vananemine_jahe": P.VANANEMINE_JAHE, "vananemine_kulm": P.VANANEMINE_KULM,
-            "reziim": {k: {"nimi": v["nimi"], "kp": v["kp"], "pohi": v["pohi"], "marg": round(v["marg"] * 100),
-                           "soojus": v["soojus"], "mulla_aken": v["mulla_aken"]}
-                       for k, v in P.VEEREZIIM.items()},
-            "hooaeg_niiskus": pts(P.HOOAEG_NIISKUS), "hooaeg_aken": P.HOOAEG_NIISKUS_AKEN,
-        },
+        "aeg": aja_juhend(),
     }
 
 
@@ -245,9 +243,8 @@ def main(ala=TESTALA, punktid=ILMAPUNKTID, nimi="Testala 5458 (Põlvamaa)", fail
     days = cube.index
     arr = np.stack([cube[col].reindex(columns=pd.MultiIndex.from_product([names, CLASSES])).to_numpy()
                     .reshape(len(days), len(names), len(CLASSES)) for col in TIME_COLS], axis=-1)
-    k = TIME_COLS.index("kypseb")
-    arr[..., k] = np.where(np.isnan(arr[..., k]), 255, np.minimum(arr[..., k], 254)) / 255
-    arr[..., TIME_COLS.index("mullatemp")] /= MULLATEMP_SKAALA
+    for col, m in SKAALA.items():
+        arr[..., TIME_COLS.index(col)] /= m
     source = fr.groupby("kuupaev")["allikas"].first().reindex(days)
     today = pd.Timestamp.today().normalize()
     fruiting = {
@@ -259,12 +256,11 @@ def main(ala=TESTALA, punktid=ILMAPUNKTID, nimi="Testala 5458 (Põlvamaa)", fail
         "klassid": CLASSES,
         "valjad": TIME_COLS,
         "andmed": base64.b64encode(to_u8(arr).tobytes()).decode("ascii"),
-        # weather per day and point (not per class): rain mm, mean air temperature, degree days
+        # weather per day and point (not per class): rain mm
         "ilm": {col: np.round(fr[fr["klass"] == CLASSES[0]].pivot_table(index="kuupaev", columns="punkt", values=col)
                               .reindex(index=days, columns=names).to_numpy(), nd).tolist()
-                for col, nd in (("sademed", 1), ("temp", 1), ("tmin", 1), ("kp", 0))},
-        "mullatemp_skaala": MULLATEMP_SKAALA,
-        "kypseb_markus": "kypseb: paevi kuni korjatav = vaartus*255, 255 = ei kupse (liiga jahe)",
+                for col, nd in (("sademed", 1),)},
+        "skaala": SKAALA,
     }
 
     payload = {"meta": meta, "rakud": base64.b64encode(data.tobytes()).decode("ascii"),

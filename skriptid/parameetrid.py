@@ -47,8 +47,9 @@ VALGUS = [(0.0, 0.05), (0.15, 0.05), (0.40, 1.0), (1.0, 1.0)]
 TIHEDUS = [(0.0, 1.0), (0.80, 1.0), (1.0, 0.75)]
 
 # Topographic wetness index -> score (micro-moisture); very wet hollows are poor
-# optimum ~8.6; below 6.5 droughty ridges, above 11 hollows and ditch bottoms
-TWI = [(0, 0.60), (6.5, 0.65), (7.3, 1.0), (10.0, 1.0), (11.0, 0.6), (30, 0.5)]
+# ridges and slopes are as good as any: 31 % of 242 public finds stand below 6.5, 7 % of the forest
+# does (22.12.2026; the first curve took a third off there); hollows and ditch bottoms are poor
+TWI = [(0, 1.0), (8.5, 1.0), (10.0, 0.8), (11.0, 0.55), (30, 0.45)]
 
 # Forest continuity: share of land with trees (> 5 m, cover > 0.3) within SIDUSUS_RAADIUS.
 # Large continuous forest keeps a stable microclimate; small patches by fields and roads dry out.
@@ -63,7 +64,7 @@ TWI_KUIVEM = 5.5    # below: one class drier
 
 # Soil texture of the fine earth (mullakaart Lihtloimis): well-drained is best.
 # l liiv, sl saviliiv, ls liivsavi, s savi, t turvas
-LOIMIS = {"l": 1.00, "pl": 1.00, "sl": 0.90, "plsl": 0.90, "tsl": 0.85,
+LOIMIS = {"l": 1.00, "pl": 1.00, "sl": 0.90, "plsl": 0.90, "tsl": 0.85, "tpl": 0.95,
           "ls": 0.65, "tls": 0.60, "s": 0.35, "t": 0.30}
 LOIMIS_MUU = 0.60
 KARBONAATNE_KORES = 0.85   # v, r, k, p, pk, lu, + in texture formula -> less acidic
@@ -78,71 +79,46 @@ MULD_HAPE = {"K": 0.60, "KI": 0.85, "L": 1.00, "E": 0.95, "G": 0.85, "D": 0.85, 
 # soil score = wetness^a x texture^b x acidity^c (wetness matters most)
 MULD_ASTMED = {"niiskus": 0.45, "loimis": 0.35, "hape": 0.20}
 
-# ================= Dynamic moisture and fruiting model =================
+# ================= Mushroom time (Aeg) v2, 22.12.2026 =================
+# Learned from public finds, not from expert thresholds: 876 dated chanterelle finds of 2018-2026
+# (GBIF: Estonia, southern Finland, northern Latvia) against the days people were out observing.
+# The first model (primordia starting after wetting, 170 degree days of ripening, pickable for 14
+# days) had no skill on them: 45 % of the Estonian finds fell on days it called empty, and in the
+# dry summers most of July-September was empty. Two things did carry over to years and regions left
+# out of the fit: the season itself, and rain of the last 30 days against the normal of the place.
+# The user's own finds were NOT used; they stay the independent check (kontroll.py).
+#   Aeg = AEG_TIPP x season(day of year) x rain factor
+#   rain factor = exp(VIHM_KORDAJA x sensitivity x (sqrt(mm of 30 days) - sqrt(normal)))
 
-# Soil water bucket per water regime class:
-#   kp   plant-available water capacity of the mycelium / root zone, mm
-#   pohi groundwater floor as fraction of kp (capillary rise keeps storage above it)
-#   tous daily rate at which storage relaxes towards the floor when below it
-#   marg score of a saturated bucket (waterlogging hurts wet sites, not sands that drain)
-#   soojus topsoil warming of this forest type vs the regional model soil, C per C of air above
-#          SOOJUS_ALUS: sun reaches dry sand under a sparse pine canopy and it holds little water,
-#          so it warms fast; shaded wet and peat soils stay cooler (evaporation, heat capacity)
-#   mulla_aken days of topsoil temperature averaged: dry sand reacts in days (warms fast in
-#          spring, cools fast in autumn), wet and peat soils lag a week or more
+# Season: day of year -> share of the peak. Finds per observation, geometric mean of two effort
+# measures (all nature observations; other fungi), because each is biased the other way in autumn.
+# The first half of June and November are tapered by hand (few finds, old mushrooms).
+HOOAEG = [(152, 0.0), (166, 0.22), (180, 0.83), (194, 1.0), (208, 0.95), (222, 0.84), (236, 0.78),
+          (264, 0.76), (278, 0.70), (292, 0.62), (306, 0.50), (320, 0.34), (334, 0.0)]
+AEG_TIPP = 0.68           # Aeg of a normal year's peak: "hea"; "väga hea" needs more rain than usual
+
+VIHM_AKEN = 30            # days of rain
+VIHM_KORDAJA = 0.15       # per sqrt(mm); the best range in the left-out years was 0.10-0.20
+VIHM_PIIRID = (0.4, 1.5)  # the factor stays within this range
+# normal sqrt(mm) of VIHM_AKEN days in the reference climate by day of year (ERA5 2018-2026); the
+# rain of every place is scaled into that climate first (kohanda), so a dry coast is not always dry
+VIHM_NORM = [(1, 7.0), (152, 6.6), (166, 7.1), (180, 8.0), (194, 8.5), (208, 8.7), (236, 8.6), (250, 8.5),
+             (264, 8.1), (278, 7.8), (292, 7.7), (306, 7.5), (320, 7.3), (334, 6.9), (366, 7.0)]
+
+# Water regime classes. tundlikkus: how strongly rain changes the mushroom time (expert estimate:
+# sand dries fast, sites with groundwater hardly). kp, pohi, tous: soil water bucket, shown on the
+# place card only (plant-available water mm, groundwater floor share, daily rise towards the floor).
 VEEREZIIM = {
-    1: dict(nimi="kuiv", kp=45, pohi=0.00, tous=0.00, marg=1.00, soojus=0.12, mulla_aken=3),
-    2: dict(nimi="värske", kp=80, pohi=0.15, tous=0.02, marg=0.95, soojus=0.00, mulla_aken=5),
-    3: dict(nimi="niiske", kp=110, pohi=0.40, tous=0.05, marg=0.75, soojus=-0.04, mulla_aken=7),
-    4: dict(nimi="märg", kp=140, pohi=0.70, tous=0.10, marg=0.40, soojus=-0.08, mulla_aken=10),
-    5: dict(nimi="kuivendatud turvas", kp=120, pohi=0.35, tous=0.04, marg=0.70, soojus=-0.08, mulla_aken=10),
+    1: dict(nimi="kuiv", tundlikkus=1.25, kp=45, pohi=0.00, tous=0.00),
+    2: dict(nimi="värske", tundlikkus=1.00, kp=80, pohi=0.15, tous=0.02),
+    3: dict(nimi="niiske", tundlikkus=0.80, kp=110, pohi=0.40, tous=0.05),
+    4: dict(nimi="märg", tundlikkus=0.40, kp=140, pohi=0.70, tous=0.10),
+    5: dict(nimi="kuivendatud turvas", tundlikkus=0.70, kp=120, pohi=0.35, tous=0.04),
 }
 VAHETUS = 0.20          # canopy interception: share of daily rain ...
 VAHETUS_MAX = 2.5       # ... up to this many mm/day
 KC = 0.85               # forest-floor evapotranspiration = KC * ET0 * stress
 KC_STRESS = 0.5         # below this relative storage, evapotranspiration declines linearly
-
-# Relative storage w (0..1) -> moisture score for fruiting (saturated end set per class 'marg')
-NIISKUS = [(0.0, 0.0), (0.20, 0.0), (0.45, 1.0), (0.90, 1.0)]
-
-# Season (hooaeg): degree days above 5 C since 1 Jan, and moisture of 6-13 weeks before
-KRAADIPAEV_ALUS = 5.0
-HOOAEG_KP = [(0, 0.0), (450, 0.0), (750, 1.0)]      # roughly late June -> mid July
-HOOAEG_NIISKUS_AKEN = (91, 42)                       # days back: from, to
-# The spring moisture memory is at least the regional one (reference bucket of fresh forest):
-# a sandy pine heath's small bucket dries fast and would make every spring look dry there,
-# while wet sites keep their own groundwater-fed memory (drought years: search mire edges).
-HOOAEG_NIISKUS_KLASS = 2
-HOOAEG_NIISKUS = [(0.0, 0.3), (0.25, 0.3), (0.55, 1.0), (1.0, 1.0)]
-
-# Initiation (hoovõtt): wetting pulse or sustained good moisture, scaled by temperature
-TOUKE_DW = 0.30          # rise of w over 3 days that counts as a full pulse
-TOUKE_PUSIV = 0.30       # initiation from sustained good moisture without a pulse
-ALGUS_TEMP = [(-10, 0.0), (9, 0.0), (14, 1.0), (22, 1.0), (27, 0.2), (40, 0.0)]  # Tmean, C
-ALGUS_TEMP_AKEN = 5     # air temperature as a 5-day mean: primordia respond to a warm spell, not one day
-# Soil temperature (0-7 cm, 5-day mean): primordia need warm soil; ends the season in autumn
-MULLA_TEMP = [(-10, 0.0), (10, 0.0), (14, 1.0), (40, 1.0)]
-MULLA_TEMP_AKEN = 5      # fresh forest; per class in VEEREZIIM['mulla_aken']
-SOOJUS_ALUS = 5.0
-
-# Delay from initiation to mature fruit bodies: thermal time above 4 C
-VIIVITUS_ALUS = 4.0
-VIIVITUS_KP = 170        # ~ 12 days at 18 C, ~ 28 days at 10 C
-VIIVITUS_MAX = 30        # days; primordia not mature by then are lost (autumn cold)
-
-# Fruit bodies (viljakeha): daily survival of the standing crop
-ELU_PAEV = 0.96          # half-life ~ 17 days: chanterelle fruit bodies grow slowly and last weeks
-ELU_POUD = 0.88          # when w below 0.2 (tolerates moderate drought)
-ELU_JAHE = 0.88          # when Tmean below JAHE_PIIR: no growth, fruit bodies age and rot
-JAHE_PIIR = 10.0
-ELU_KULM = 0.50          # frost: Tmin below KULM_PIIR
-KULM_PIIR = -1.5
-# Pickable: only fruit bodies up to KORJATAV_VANUS "days" old count; cool and frosty days age them
-# faster (soggy, maggoty, soft). Without this, old autumn mushrooms kept the index high in October.
-KORJATAV_VANUS = 14
-VANANEMINE_JAHE = 1.5    # age added per day when Tmean below JAHE_PIIR
-VANANEMINE_KULM = 3.0    # age added on a frost night (Tmin below KULM_PIIR)
-INDEKS_SKAALA = 4.9     # index = min(1, pickable crop / INDEKS_SKAALA); a normal season peak gives ~0.75
 
 # Suitability = limiting factors (multiplied) x forest points. Forest points are additive: each
 # factor gives at most its weight in points (weights sum to 1 = 100 points), easy to explain.
@@ -166,19 +142,15 @@ KAALUD = {
 # A class needs both a good forest and a good mushroom time, each judged in steps, so a small
 # day-to-day change of the fruiting index does not repaint the map. Steps (lower bounds):
 KLASS_KOHT = [0.85, 0.80, 0.65, 0.50]   # forest: suurepärane (~3 % of forest), väga hea (~6 %), hea, keskmine
-KLASS_AEG = [0.70, 0.50, 0.30, 0.15]    # mushroom time: väga hea (top of a good season), hea, keskmine, vähe
+KLASS_AEG = [0.70, 0.50, 0.30, 0.15]    # mushroom time: väga hea (wetter than usual in season), hea, keskmine, vähe
 # map class from the step sum forest + time (0-based): 0-1 hüüfiline (best), 2 väga hea, 3 hea,
 # more = not drawn. Hüüfiline needs the top step of one and at least the second step of the other.
 # "Head metsad" (forest only): forest step 0 hüüfiline, 1 väga hea, 2 hea mets.
 
 # ---------- local climate (all of Estonia) ----------
-# Mycelium is adapted to the climate of its place: the moisture and warmth thresholds above were set
-# for the test sheet (Põlvamaa), so the weather of every other place is first mapped into the test
-# sheet's climate. Rain and ET0 are scaled by the ratio of their May-September normals (reference /
-# local); air and soil temperature for the season (degree days) and fruiting initiation are shifted
-# by the difference of the monthly normal temperature. A normal year anywhere then looks like a normal
-# year on the test sheet, a dry one dry. Ripening, frost, cool-day ageing and survival stay on the
-# real temperature (physics, not adaptation).
+# "Much rain" depends on the place: rain and ET0 are scaled by the ratio of their May-September
+# normals (reference = test sheet, Põlvamaa / local). A normal year anywhere then looks like a normal
+# year on the test sheet, a dry one dry. (kliima.json also holds temperature shifts; not used in v2.)
 KLIIMA_VIIDE = "5825_2725"          # ERA5 node of the test sheet: its climate is the reference
 KLIIMA_VIIDE_MAA = "582271"         # ERA5-Land node of the test sheet (temperature reference)
 KLIIMA_AASTAD = (2017, 2026)        # normals from these summers (2026 from the daily download)
