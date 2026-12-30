@@ -1,4 +1,4 @@
-"""Mushroom time of harilik kukeseen from the season and the rain of the last 30 days.
+"""Mushroom time of harilik kukeseen from the season, the rain of the last 30 days and frost.
 
 For every weather point and water regime class: the season curve learned from public finds, the
 rain factor (30 days against the normal of the place) and the soil water bucket.
@@ -98,9 +98,18 @@ def water_balance(wx, regime):
     return w
 
 
+def frost(wx):
+    """Frost factor 1..0.01 from the real daily mean temperature (parameetrid.KYLM*)."""
+    cold = (-wx["t"]).clip(lower=0)
+    short = cold.rolling(P.KYLM_AKEN, min_periods=1).sum().to_numpy()
+    # the winter's sum starts over every 1 June: last winter must not lower the new season
+    winter = cold.groupby(wx.index.year - (wx.index.month < 6)).cumsum().to_numpy()
+    return interp(short, P.KYLM) * interp(winter, P.KYLM_TALV)
+
+
 def simulate(wx, regime):
     """Mushroom time of one weather point and water regime class: season x rain of the last 30 days
-    against the normal (parameetrid: Aeg v2). w is the soil water, for the place card only."""
+    against the normal x frost (parameetrid: Aeg v2). w is the soil water, for the place card only."""
     r = P.VEEREZIIM[regime]
     doy = wx.index.dayofyear.to_numpy()
     season = interp(doy, P.HOOAEG)
@@ -112,9 +121,10 @@ def simulate(wx, regime):
     diff = np.nan_to_num(np.sqrt(rain_m.clip(lower=0).to_numpy()) - norm)
     factor = np.clip(np.exp(P.VIHM_KORDAJA * r["tundlikkus"] * diff), *P.VIHM_PIIRID)
     scale = (p_m.sum() / wx["p"].sum()) if wx["p"].sum() > 0 else 1.0     # local mm -> reference mm
+    cold = frost(wx)
     return pd.DataFrame({
-        "indeks": np.clip(P.AEG_TIPP * season * factor, 0, 1),
-        "hooaeg": season, "vihm": factor, "w": water_balance(wx, regime),
+        "indeks": np.clip(P.AEG_TIPP * season * factor * cold, 0, 1),
+        "hooaeg": season, "vihm": factor, "kylm": cold, "w": water_balance(wx, regime),
         # rain of the window and its normal in the place's own mm, for the place card
         "vihm30": rain.fillna(0).to_numpy(), "vihm30_norm": norm ** 2 / scale,
         "sademed": wx["p"].to_numpy(),

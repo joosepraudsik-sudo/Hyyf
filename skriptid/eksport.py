@@ -41,7 +41,7 @@ BASE = Path(__file__).resolve().parent.parent
 WEB = BASE / "leht" / "andmed"
 CLASSES = sorted(P.VEEREZIIM)
 MONTHS = (6, 11)   # June..November
-TIME_COLS = ["indeks", "hooaeg", "vihm", "w", "vihm30", "vihm30_norm"]
+TIME_COLS = ["indeks", "hooaeg", "vihm", "w", "vihm30", "vihm30_norm", "kylm"]
 SKAALA = {"vihm": 1.5, "vihm30": 255, "vihm30_norm": 255}   # one byte holds 0..this (others 0..1)
 
 LOIMIS_NIMI = {"l": "liiv", "pl": "peenliiv", "tpl": "peenliiv", "sl": "saviliiv", "plsl": "saviliiv", "tsl": "saviliiv",
@@ -112,6 +112,7 @@ def aja_juhend():
     return {
         "hooaeg": pts(P.HOOAEG), "tipp": round(P.AEG_TIPP * 100),
         "vihm_aken": P.VIHM_AKEN, "vihm_kordaja": P.VIHM_KORDAJA, "vihm_piirid": P.VIHM_PIIRID,
+        "kylm_aken": P.KYLM_AKEN, "kylm": pts(P.KYLM), "kylm_talv": pts(P.KYLM_TALV),
         "reziim": {k: {"nimi": v["nimi"], "kp": v["kp"], "tundlikkus": v["tundlikkus"]} for k, v in P.VEEREZIIM.items()},
     }
 

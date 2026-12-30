@@ -87,14 +87,26 @@ MULD_ASTMED = {"niiskus": 0.45, "loimis": 0.35, "hape": 0.20}
 # dry summers most of July-September was empty. Two things did carry over to years and regions left
 # out of the fit: the season itself, and rain of the last 30 days against the normal of the place.
 # The user's own finds were NOT used; they stay the independent check (kontroll.py).
-#   Aeg = AEG_TIPP x season(day of year) x rain factor
+#   Aeg = AEG_TIPP x season(day of year) x rain factor x frost factor
 #   rain factor = exp(VIHM_KORDAJA x sensitivity x (sqrt(mm of 30 days) - sqrt(normal)))
 
 # Season: day of year -> share of the peak. Finds per observation, geometric mean of two effort
 # measures (all nature observations; other fungi), because each is biased the other way in autumn.
-# The first half of June and November are tapered by hand (few finds, old mushrooms).
+# The first half of June is tapered by hand (few finds). The end (29.12.2026): the curve used to stop
+# at 30 November, by hand, and the map was empty while people still found chanterelles. In mild
+# weather finds per observation stay in November and December at about the September level (25 finds
+# in December, few but in most years); winter finds are reported more eagerly and are old and
+# scattered, so the curve is set clearly lower than that. What ends the season is frost (KYLM_*).
 HOOAEG = [(152, 0.0), (166, 0.22), (180, 0.83), (194, 1.0), (208, 0.95), (222, 0.84), (236, 0.78),
-          (264, 0.76), (278, 0.70), (292, 0.62), (306, 0.50), (320, 0.34), (334, 0.0)]
+          (264, 0.76), (278, 0.70), (292, 0.62), (306, 0.50), (320, 0.45), (334, 0.40), (349, 0.35),
+          (365, 0.30), (366, 0.30)]
+HOOAEG = [(1, 0.30), (15, 0.15), (31, 0.0)] + HOOAEG      # the tail runs over the new year
+# Frost: sum of daily mean temperatures below 0 (degree days). Finds per observation do not change
+# up to about 10 in the last 10 days and nearly stop at 20; after a thaw they come back, until the
+# whole winter's sum (from 1 June, so spring frost never touches the new season) passes about 50 (none of 25 December finds lay above 30).
+KYLM_AKEN = 10
+KYLM = [(10, 1.0), (20, 0.1)]
+KYLM_TALV = [(35, 1.0), (60, 0.1)]
 AEG_TIPP = 0.68           # Aeg of a normal year's peak: "hea"; "väga hea" needs more rain than usual
 
 VIHM_AKEN = 30            # days of rain

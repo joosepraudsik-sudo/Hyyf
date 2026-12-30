@@ -1015,9 +1015,9 @@ function uuendaKokkuvote() {
   const p = Object.keys(punktid).length ? +Object.entries(punktid).reduce((a, b) => (b[1] > a[1] ? b : a))[0] : null;
   const j = klassiS.indexOf(Math.max(...klassiS));
   const pohjus = () => aegPohjus(paev, p, j);
-  const hooaegLabi = +olek.vilj.kuupaevad[paev].slice(5, 7) >= 8;
+  const hooaegLabi = !hooajaAlgus(paev);
   if (vaba) {
-    kv.innerHTML = `<b>${hooaegLabi ? "Kukeseente hooaeg on läbi." : "Kukeseente hooaeg pole veel alanud."}</b> Sel päeval pole kaardil ühtegi seenekohta. `
+    kv.innerHTML = `<b>${hooaegLabi ? "Kukeseente hooaeg on läbi – külm on need ära võtnud." : "Kukeseente hooaeg pole veel alanud."}</b> Sel päeval pole kaardil ühtegi seenekohta. `
       + `<button type="button" class="tekstinupp" data-reziim="koht">Vaata häid metsi</button> – kus ${hooaegLabi ? "järgmisel suvel" : "hooaja algul"} otsida.`;
   }
   else if (p === null) kv.innerHTML = vaateLehed().some((G) => !G.kiht) && map.getZoom() >= Z_LEHT
@@ -1063,11 +1063,17 @@ function ebakindel(d) {
   return d - esimene >= 5;
 }
 
-// why is the day poor: too early or late in the year, or drier than usual
+// spring and early summer: the season is still ahead (from August on, over the new year, it is ending)
+const hooajaAlgus = (d) => { const kuu = +olek.vilj.kuupaevad[d].slice(5, 7); return kuu >= 3 && kuu <= 7; };
+// frost factor of the last weeks, 1 = no effect (data before 29.12.2026 have none)
+const kylmaTegur = (d, p, j) => (olek.vilj.valjad.includes("kylm") ? TV("kylm", d, p, j) : 1);
+
+// why is the day poor: too early or late in the year, frost, or drier than usual
 function aegPohjus(d, p, j) {
   if (T(d, p, j, F("indeks")) >= 0.5) return "";
   const hooaeg = T(d, p, j, F("hooaeg"));
-  if (hooaeg < 0.5) return +olek.vilj.kuupaevad[d].slice(5, 7) <= 7 ? "Hooaeg alles algab." : "Hooaeg on lõppemas.";
+  if (kylmaTegur(d, p, j) < 0.6) return "Külm on enamiku seeni ära võtnud.";
+  if (hooaeg < 0.5) return hooajaAlgus(d) ? "Hooaeg alles algab." : "Hooaeg on lõppemas, leidub veel üksikuid.";
   return TV("vihm", d, p, j) < 0.93 ? "Viimase kuu jooksul on sadanud tavalisest vähem." : "";
 }
 
@@ -1110,7 +1116,7 @@ function tegurid(r) {
 
 // mushroom time = the season (day of the year) x rain of the last 30 days against the place's normal
 const ILM = (nimi, d, p) => olek.vilj.ilm[nimi][d]?.[p];
-const TEGUR_AEG = { hooaeg: "Hooaeg", vihm: "Vihm 30 päevaga" };
+const TEGUR_AEG = { hooaeg: "Hooaeg", vihm: "Vihm 30 päevaga", kylm: "Külm" };
 const VEE_KIRJELDUS = {
   1: "Kuiv liivamets: vihm ja põud mõjuvad siin kõige tugevamalt.",
   2: "Värske mets: vihm mõjub keskmiselt.",
@@ -1125,7 +1131,7 @@ const vihmaSona = (suhe) => suhe < 0.6 ? "palju tavalisest vähem" : suhe < 0.85
 function seeneajaTegurid(d, p, j) {
   const A = window.HYYF.juhend.aeg, v = olek.vilj;
   const hooaeg = TV("hooaeg", d, p, j), vihm = TV("vihm", d, p, j), mm = TV("vihm30", d, p, j), norm = TV("vihm30_norm", d, p, j);
-  const enne = +v.kuupaevad[d].slice(5, 7) <= 7;
+  const enne = hooajaAlgus(d), kylm = kylmaTegur(d, p, j);
   const hooaegPohjus = hooaeg < 0.05 ? (enne ? "liiga vara – esimesed kukeseened tulevad juuni teises pooles" : "hooaeg on läbi")
     : hooaeg < 0.6 ? (enne ? "hooaeg algab, seeni on veel vähe" : "hooaeg on lõppemas, seeni jääb vähemaks")
     : "hooaeg käib – sel ajal leitakse kukeseeni kõige rohkem";
@@ -1134,6 +1140,9 @@ function seeneajaTegurid(d, p, j) {
     // the bar runs over the factor's whole range; a normal month stands at its middle
     { nimi: "vihm", q: vihmaRiba(vihm), kv: vihm >= 0.93 ? "hea" : vihm >= 0.75 ? "keskmine" : "nork",
       pohjus: `viimase ${A.vihm_aken} päevaga ${Math.round(mm)} mm, siin on tavaline ${Math.round(norm)} mm – ${vihmaSona(mm / Math.max(norm, 1))}` },
+    // only when it counts: most of the year there is no frost to speak of
+    ...(kylm < 0.995 ? [{ nimi: "kylm", q: kylm, kv: kylm >= 0.8 ? "hea" : kylm >= 0.5 ? "keskmine" : "nork",
+      pohjus: kylm >= 0.5 ? "on olnud külma, osa seeni on riknenud" : "pikem külm on seened ära võtnud" }] : []),
   ];
 }
 // rain factor -> 0..1 for a bar: its lower limit 0, a normal month 0.5, its upper limit 1
@@ -1298,10 +1307,12 @@ function kosk(r, koht) {
 // with the class bounds
 function aegKosk(d, p, j, aegV) {
   const W = 320, L = 112, R = W - 44, rida = 19, sx = (v) => L + v / 100 * (R - L), A = window.HYYF.juhend.aeg;
-  const alus = A.tipp * TV("hooaeg", d, p, j), x = TV("vihm", d, p, j), tul = Math.min(100, alus * x);
+  const alus = A.tipp * TV("hooaeg", d, p, j), x = TV("vihm", d, p, j), k = kylmaTegur(d, p, j);
+  const vihmaga = alus * x, tul = Math.min(100, vihmaga * k);
   const read = [
     { nimi: "Hooaeg", a: 0, b: alus, c: A.tipp, tekst: `${pk(alus)}%` },
-    { nimi: TEGUR_AEG.vihm, a: Math.min(alus, tul), b: Math.max(alus, tul), tekst: kord(x), cls: x < 1 ? "k-miinus" : "k-pluss" },
+    { nimi: TEGUR_AEG.vihm, a: Math.min(alus, vihmaga), b: Math.min(100, Math.max(alus, vihmaga)), tekst: kord(x), cls: x < 1 ? "k-miinus" : "k-pluss" },
+    ...(k < 0.995 ? [{ nimi: TEGUR_AEG.kylm, a: tul, b: Math.min(100, vihmaga), tekst: kord(k), cls: "k-miinus" }] : []),
     { nimi: "Seeneaeg", a: 0, b: Math.min(1, aegV) * 100, tekst: `${pk(Math.min(1, aegV) * 100)}%`, lopp: true },
   ];
   const H = read.length * rida + 26;
@@ -1599,9 +1610,10 @@ function giidHtml() {
   ${osa("Puud olemas", `${tabel(kover(J.valgus, "%", x), ["võrastiku katvus", "kordaja"])}<p class="vaike">Katvus = kui suur osa maast on üle 5 m kõrguste puude all (lidar). Raiesmik ja lage maa ≈ 0.</p>`)}
 
   <h3>3. Seeneaeg – kas praegu on hea aeg minna</h3>
-  <p>Seeneaeg (0–100%) = <b>hooaeg × vihm</b>. See on õpitud ${LEIDE} kuupäevaga kukeseeneleiust aastatel 2018–2026 (Eesti, Lõuna-Soome ja Põhja-Läti avalikud vaatlused), võrreldes päevadega, mil inimesed looduses vaatlemas käisid.</p>
-  ${osa("Hooaeg", `${tabel(A.hooaeg.filter(([, y]) => y > 0).map(([paev, y]) => [aastaPaev(paev), `${y}%`]), ["kuupäev", "osa hooaja tipust"])}<p class="vaike">Kukeseeni leitakse juuni teisest poolest novembrini. Tavalise vihmaga annab hooaja tipp seeneajaks ${A.tipp}%.</p>`, true)}
+  <p>Seeneaeg (0–100%) = <b>hooaeg × vihm × külm</b>. See on õpitud ${LEIDE} kuupäevaga kukeseeneleiust aastatel 2018–2026 (Eesti, Lõuna-Soome ja Põhja-Läti avalikud vaatlused), võrreldes päevadega, mil inimesed looduses vaatlemas käisid.</p>
+  ${osa("Hooaeg", `${tabel(A.hooaeg.filter(([n, y]) => y > 0 && n < 366).sort((a, b) => (a[0] + 213) % 365 - (b[0] + 213) % 365).map(([paev, y]) => [aastaPaev(paev), `${y}%`]), ["kuupäev", "osa hooaja tipust"])}<p class="vaike">Kukeseeni leitakse juuni teisest poolest novembrini, pehmel talvel üksikuid ka detsembris ja jaanuari algul. Tavalise vihmaga annab hooaja tipp seeneajaks ${A.tipp}%.</p>`, true)}
   ${osa("Vihm", `<p>Loeb viimase ${A.vihm_aken} päeva vihm võrreldes sellega, mis selles kohas samal ajal tavaline on. Kuivas liivametsas on mõju suurem, märjas väiksem.</p>${tabel([0.25, 0.5, 1, 1.5, 2].map((q) => [`${q === 1 ? "tavaline" : `${nr(q)} × tavaline`} (${Math.round(75 * q)} mm)`, kord(vihmaKordaja(75, q, 1)), kord(vihmaKordaja(75, q, 2)), kord(vihmaKordaja(75, q, 4))]), ["vihma", "kuiv mets", "värske mets", "märg mets"])}<p class="vaike">Näide kohast, kus ${A.vihm_aken} päevaga sajab tavaliselt 75 mm.</p>`)}
+  ${A.kylm ? osa("Külm", `<p>Hooaja lõpetab külm, mitte kuupäev. Loeb viimase ${A.kylm_aken} päeva külmasumma: iga päev annab nii mitu kraadi, kui palju selle keskmine jäi alla nulli.</p>${tabel(A.kylm.map(([n, y], i) => [i ? `${n} või rohkem` : `kuni ${n}`, kord(y / 100)]), ["külmasumma", "kordaja"])}<p class="vaike">Lühike külm seeni ei hävita ja pärast sula leitakse neid jälle. Kui talve külmasumma läheb üle ${A.kylm_talv[0][0]}, kaob hooaeg ka sulaga. Hiliseid leide on vähe, seega on see osa ligikaudne.</p>`) : ""}
   ${osa("Kui kindel see on", `<p>Kontrollisime aastatel, mida õppimisel ei kasutatud: hooaeg ja vihm koos ennustasid leiupäevi paremini kui ainult hooaeg. Mõju on siiski väike – hea ilm tõstab võimalust, aga ei luba saaki. Leid näitab ainult, et keegi seent nägi, mitte kui palju neid oli.</p><p class="vaike">Vaatluste allikas: GBIF.org (Eesti Loodusuurijate Selts, iNaturalist, Soome seeneatlas, Observation.org jt).</p>`)}
 
   <h3>Näide</h3>
@@ -1726,7 +1738,7 @@ function avaSeeninfo() {
       <li>${SEEN_IKOON.muld}<div><b>Muld</b><span>Vaene, happeline ja hästi kuivendatud: liiv või saviliiv, sammal maas. Lopsakas rohi, väetatud või lubjarikas maa ja seisev vesi ei sobi.</span></div></li>
       <li>${SEEN_IKOON.paike}<div><b>Valgus</b><span>Hõre või keskmine mets, kus päike paistab laiguti maani. Kottpimedas kuusikus ja lagedal raiesmikul on seeni vähe.</span></div></li>
       <li>${SEEN_IKOON.vihm}<div><b>Soe suvi ja vihm</b><span>Seeneniidistik vajab sooja suve ja niisket mulda. Vihmase kuu järel leitakse kukeseeni rohkem, kuiva kuu järel vähem.</span></div></li>
-      <li>${SEEN_IKOON.kalender}<div><b>Hooaeg</b><span>Juuni teisest poolest novembri alguseni, kõige rohkem juulist septembrini. Seened kasvavad aeglaselt ja püsivad metsas nädalaid.</span>${kuud}</div></li>
+      <li>${SEEN_IKOON.kalender}<div><b>Hooaeg</b><span>Juuni teisest poolest novembrini, kõige rohkem juulist septembrini. Pehmel talvel leiab üksikuid ka detsembris. Seened kasvavad aeglaselt ja püsivad metsas nädalaid.</span>${kuud}</div></li>
     </ul>`;
   document.getElementById("seeninfo").showModal();
 }
