@@ -5,12 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hüüf – korilase kompass</title>
   <meta name="description" content="Kus on täna ja lähipäevil kõige tõenäolisem leida kukeseeni.">
+  <meta name="theme-color" content="#1f4d3a">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="hüüf">
+  <meta property="og:locale" content="et_EE">
+  <meta property="og:title" content="hüüf – kukeseenekaart">
+  <meta property="og:description" content="Tasuta kaart, mis näitab iga päev, kus Eesti metsas on kõige tõenäolisem leida kukeseeni – täna ja kümme päeva ette.">
+  <meta property="og:url" content="https://hyyf-2fg.pages.dev/kaart">
+  <meta property="og:image" content="https://hyyf-2fg.pages.dev/jaga.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="ikoon-180.png">
   <link rel="icon" href="favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
+  <link rel="preload" href="avaleht/fondid/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/maplibre-gl.css?v=4.7.1">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <div id="kaart" aria-label="Kaart"></div>
@@ -114,6 +125,6 @@
   </dialog>
 
   <script src="vendor/maplibre-gl.js?v=4.7.1"></script>
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>

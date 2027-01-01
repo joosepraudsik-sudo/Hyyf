@@ -38,7 +38,7 @@ const KUU = ["jaan", "veebr", "märts", "apr", "mai", "juuni", "juuli", "aug", "
 const PARIMAID = 3;
 const PARIM_VAHE_M = 500;    // best spots at least this far apart
 const PARIM_YMBER_M = 300;   // good forest counted within this radius of a spot
-const MIN_RAKKE = 4;         // 4 x 50 m cells = 1 ha
+const MIN_HA = { yle: 12, leht: 3 };   // a best spot has this much forest of its class around it (if the view has any)
 
 const PUUD = { MA: "mänd", KU: "kuusk", KS: "kask", HB: "haab", LV: "hall lepp", LM: "sanglepp", TA: "tamm",
   LH: "lehis", SA: "saar", VA: "vaher", PN: "pärn", RE: "remmelgas", JA: "jalakas", NU: "nulg", TS: "ebatsuuga",
@@ -98,8 +98,8 @@ function rakkG(G, lng, lat) {
 }
 // inner cell coordinates (x east, y south) of index i
 const xy = (G, i) => [i % G.laius - G.varu, Math.floor(i / G.laius) - G.varu];
-// area of one cell in ha: the overview counts only its good 50 m cells
-const haRakk = (G, i) => (G.yle ? G.kiht.rakke[i] * 0.25 : G.ruut_m ** 2 / 1e4);
+// area of one cell in ha: the overview counts only the 50 m cells that have a class on this day
+const haRakk = (G, i) => (G.yle ? G.osa[G.osa.length - 1][i] * 0.25 : G.ruut_m ** 2 / 1e4);
 
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 function jaga(baidid, nimed, n) {
@@ -335,6 +335,8 @@ function klassidVork(G) {
   }
   const solmed = olek.solmed, q = [0, 0, 0, 0], w = [0, 0, 0, 0], t = new Float64Array(K);
   const arvKl = new Float64Array(3);
+  // overview: 50 m cells of class c or better in each cell (the map's shapes come from these shares)
+  const osa = ryhm ? [0, 1, 2].map(() => new Uint8Array(n)) : null;
   for (let i = 0; i < n; i++) {
     const p = ip[i];
     if (p === NONE) continue;
@@ -383,16 +385,16 @@ function klassidVork(G) {
       if (c >= 0) arvKl[c] += arv[i];
       if (c >= 0 && vv > parimV) { parimV = vv; v[i] = vv; ryhm[i] = g; }
     }
-    // overview: the best class that enough of the cell's good forest has (that class or better)
+    // overview: the best class with enough forest in the cell to walk to (best spots)
     if (ryhm && kokku) {
       let kum = 0;
       for (let c = 0; c < 3; c++) {
-        kum += arvKl[c];
-        if (kum > 0 && kum >= YLE_OSA * kokku) { kl[i] = c; break; }
+        osa[c][i] = kum += arvKl[c];
+        if (kl[i] < 0 && kum >= YLE_MIN) kl[i] = c;
       }
     }
   }
-  Object.assign(G, { kl, v, ryhm });
+  Object.assign(G, { kl, v, ryhm, osa });
 }
 
 const aste = (x, piirid) => piirid.findIndex((piir) => x >= piir);
@@ -410,7 +412,7 @@ function klassKA(koht, aeg) {
 // ---------- map drawing ----------
 
 // drawing resolution per cell: finer up close (the outlines are vector lines, crisp anyway)
-const sileSuum = () => { const z = map.getZoom(); return z >= 14 ? SILE : z >= 13 ? 4 : z >= 12 ? 3 : 2; };
+const sileSuum = () => { const z = map.getZoom(); return z >= 15 ? 8 : z >= 14 ? SILE : z >= 13 ? 4 : z >= 12 ? 3 : 2; };
 
 // a new day or mode: everything is drawn again
 function joonista() {
@@ -470,23 +472,22 @@ function joonistaVork(G, sile, voti) {
     Object.assign(G, { voti, sile: 0, koond: 0 });
   }
   if (G.yle) {
-    // the overview zoomed far out: each picture cell is the best class of k x k cells, so small
-    // good forests stay visible when the map shrinks the picture (it has no mipmaps)
+    // the overview zoomed far out: k x k cells together, as the map would shrink them below a pixel
     const z = map.getZoom(), k = z < 7.5 ? 4 : z < 8.5 ? 2 : 1;
     if (G.koond === k && G.pilt) return;
     G.koond = k;
     const K = koonda(G, k);
     G.pildiNurgad = [[0, 0], [K.laius * k, 0], [K.laius * k, K.korgus * k], [0, K.korgus * k]].map(([x, y]) => G.lngLat(x, y));
-    const { url, jooned } = pilt(K, k === 1 ? 2 : 1, (x, y) => G.lngLat(x * k, y * k));
-    G.jooned = jooned;
+    const { url, jooned, varvitud } = pilt(K, 2, (x, y) => G.lngLat(x * k, y * k));
+    Object.assign(G, { jooned, varvitud: (x, y) => varvitud[Math.floor(y / k) * K.laius + Math.floor(x / k)] });
     naitaPilt(G, url);
     olek.jooniUuendada = true;
     return;
   }
   if (G.sile >= sile && G.pilt) return;
   G.sile = sile;
-  const { url, jooned } = pilt(G, sile);
-  G.jooned = jooned;
+  const { url, jooned, varvitud } = pilt(G, sile);
+  Object.assign(G, { jooned, varvitud: (x, y) => varvitud[y * G.laius + x] });
   naitaPilt(G, url);
   olek.jooniUuendada = true;
 }
@@ -516,28 +517,42 @@ function lisaPiirjooneKihid() {
   }
 }
 
-// grid of k x k blocks of G's cells: a block gets the best class that enough of its cells have
-// (that class or better). The shares keep the classes on the map of Estonia in about the same
-// proportion as their hectares: with any one hüüfiline cell enough, whole counties looked green.
-const KOOND_OSA = [0.2, 0.3, 0.4];
-// an overview cell (~260 m) gets the best class that at least this share of its good 50 m forest
-// has, class by class from the steps of the forest (about what survives the smoothing of the sheets)
-const YLE_OSA = 0.4;
+// The overview for the map, k x k of its cells together. Each class has a field "share of the ground
+// that is this class or better"; it is smoothed and cut at the level where the painted area equals
+// the real hectares in Estonia (times YLE_LIIALDUS). So the map looks as full from afar as up close:
+// dense good forest becomes a patch, single small woods show from zoom 11 on. (Until 1.1.2027 one good
+// 50 m cell painted its whole 260 m cell and the neighbours, several times too much.)
+const YLE_MIN = 6;                             // 50 m cells (1.5 ha) of a class for a best spot
+const YLE_LIIALDUS = { 1: 1, 2: 1.05, 4: 1.15 };  // small patches need a little help far out
+// the drawn (cubic B-spline) value of field f at the centre of cell i, not for the outermost cells
+const splain = (f, i, W) => (16 * f[i] + 4 * (f[i - 1] + f[i + 1] + f[i - W] + f[i + W])
+  + f[i - W - 1] + f[i - W + 1] + f[i + W - 1] + f[i + W + 1]) / 36;
 function koonda(G, k) {
-  if (k === 1) return G;
-  const W = Math.ceil(G.laius / k), H = Math.ceil(G.korgus / k), nk = KOOND_OSA.length;
-  const arv = new Uint16Array(W * H * nk), kl = new Int8Array(W * H).fill(-1);
-  for (let y = 0; y < G.korgus; y++) for (let x = 0; x < G.laius; x++) {
-    const c = G.kl[y * G.laius + x], j = Math.floor(y / k) * W + Math.floor(x / k);
-    if (c >= 0) for (let q = c; q < nk; q++) arv[j * nk + q]++;
-  }
-  for (let j = 0; j < W * H; j++) {
-    for (let q = 0; q < nk; q++) {
-      const a = arv[j * nk + q];
-      if (a > 0 && a >= KOOND_OSA[q] * k * k) { kl[j] = q; break; }
+  const W = Math.ceil(G.laius / k), H = Math.ceil(G.korgus / k), { y1, ruut_m } = G.merc;
+  // 50 m cells of ground in an overview cell of row y (Web Mercator metres shrink with latitude)
+  const maa = Float64Array.from({ length: G.korgus }, (_, y) => (ruut_m * Math.cos(unmerc(0, y1 - (y + 0.5) * ruut_m)[1] * Math.PI / 180) / 50) ** 2);
+  let parem = null;
+  const valjad = G.osa.map((osa) => {
+    let f = new Float32Array(W * H), siht = 0;
+    for (let y = 0; y < G.korgus; y++) for (let x = 0; x < G.laius; x++) {
+      const a = osa[y * G.laius + x];
+      if (a) { const q = Math.min(1, a / maa[y]) / (k * k); f[Math.floor(y / k) * W + Math.floor(x / k)] += q; siht += q; }
     }
-  }
-  return { laius: W, korgus: H, Wi: W, Hi: H, varu: 0, kl, yle: true };
+    f = silu(f, W, H, 1);
+    // the level: as many cells above it (as the spline draws them) as there is real area
+    const B = 2000, loend = new Uint32Array(B + 1);
+    for (let y = 1; y < H - 1; y++) for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) {
+      if (!(f[i] || f[i - 1] || f[i + 1] || f[i - W] || f[i + W])) continue;   // (almost) nothing there
+      const v = splain(f, i, W);
+      if (v > 0) loend[Math.min(B, Math.floor(v * B))]++;
+    }
+    let b = B, n = loend[B];
+    while (b > 1 && n + loend[b - 1] <= siht * YLE_LIIALDUS[k]) n += loend[--b];
+    const lavi = b / B;
+    for (let i = 0; i < f.length; i++) f[i] = Math.max(f[i] / (2 * lavi), parem ? parem[i] : 0);
+    return (parem = f);
+  });
+  return { laius: W, korgus: H, Wi: W, Hi: H, varu: 0, valjad, yle: true };
 }
 
 // picture of grid G: like contour lines, for each class a field "this class or better" (0/1 per
@@ -548,21 +563,13 @@ function pilt(G, sile, ll = G.lngLat) {
   const W = G.laius, H = G.korgus, kl = G.kl;
   const varvid = KLASSID[olek.reziim].map(([, c]) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)));
   const kl0 = KLASSID[olek.reziim], nk = kl0.length;
-  // the overview's cells are 500 m: a lone good cell would vanish in the smoothing (its peak drops
-  // under 0.5) while the summary still counts it, so there each cell is first widened by one
-  const valjad = kl0.map((_, k) => {
+  const valjad = G.valjad || kl0.map((_, k) => {
     const f = new Float32Array(kl.length);
     for (let i = 0; i < kl.length; i++) if (kl[i] >= 0 && kl[i] <= k) f[i] = 1;
-    return silu(G.yle ? laienda(f, W, H) : f, W, H);
+    return silu(f, W, H);
   });
-  // rows of cells with nothing drawn are skipped quickly
-  const tyhi = new Uint8Array(H), valim = valjad[nk - 1];
-  for (let y = 0; y < H; y++) {
-    let x = 0;
-    while (x < W && valim[y * W + x] < 1e-4) x++;
-    tyhi[y] = x === W ? 1 : 0;
-  }
-  const S = proovija(G, sile);
+  const alad = valjad.map((f) => joonistatav(f, W, H));
+  const S = proovija(G, sile), loigud = S.loigud(alad[nk - 1]);
   const read = valjad.map(() => new Float32Array(W));
   canvas.width = S.w;
   canvas.height = S.h;
@@ -571,11 +578,11 @@ function pilt(G, sile, ll = G.lngLat) {
   const tugevus = G.yle ? YLE_TUGEVUS : 1;
   // the fill edge about one fine pixel soft; the crisp outline is a vector line on top (piirjooned)
   const SERV = 0.3 / sile;
-  const kate = (f) => Math.max(0, Math.min(1, (f - 0.5) / SERV + 0.5));
+  const kate = (f) => Math.max(0, Math.min(1, (f - 0.5) / SERV + 0.25));   // from just under the outline inwards
   for (let py = 0; py < S.h; py++) {
-    if (S.tyhjaRida(tyhi, py)) continue;
+    if (!loigud(py).length) continue;
     valjad.forEach((f, k) => S.rida(f, py, read[k]));
-    for (let px = 0; px < S.w; px++) {
+    for (const [algus, lopp] of loigud(py)) for (let px = algus; px < lopp; px++) {
       const valine = kate(S.proov(read[nk - 1], px));
       if (valine <= 0) continue;
       // from the outermost class inwards: each better class covers the previous by its own share
@@ -592,7 +599,37 @@ function pilt(G, sile, ll = G.lngLat) {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { url: canvas.toDataURL(), jooned: piirjooned(G, valjad, tyhi, G.yle ? 1 : Math.max(2, Math.min(4, sile)), ll) };
+  // the class each cell is painted with (-1 none): best spots must stand on colour
+  const varvitud = new Int8Array(W * H).fill(-1);
+  for (let k = nk - 1; k >= 0; k--) {
+    for (let y = 1; y < H - 1; y++) for (let i = y * W + 1; i < (y + 1) * W - 1; i++) if (valjad[k][i] > 0 && splain(valjad[k], i, W) >= 0.5) varvitud[i] = k;
+  }
+  return { url: canvas.toDataURL(), varvitud, jooned: piirjooned(G, valjad, alad, G.yle ? sile : Math.max(2, Math.min(4, sile)), ll) };
+}
+
+// Cells where field f can reach the drawn level near them. A B-spline sample
+// is an average of its 4 x 4 cells, so away from cells >= 0.42 nothing is drawn: most of the map is
+// empty and is skipped without changing the picture (3 cells of margin cover the next sample too).
+function joonistatav(f, W, H) {
+  const rida = new Uint8Array(W * H), mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) {
+    if (f[i] >= 0.42) rida.fill(1, y * W + Math.max(0, x - 3), y * W + Math.min(W, x + 4));
+  }
+  for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) {
+    if (!rida[i]) continue;
+    for (let j = Math.max(0, y - 3) * W + x, e = Math.min(H - 1, y + 3) * W + x; j <= e; j += W) mask[j] = 1;
+  }
+  // per row the stretches [from, to) of columns to draw
+  return Array.from({ length: H }, (_, y) => {
+    const o = y * W, loigud = [];
+    for (let x = mask.subarray(o, o + W).indexOf(1); x >= 0 && x < W;) {
+      const a = x;
+      while (x < W && mask[o + x]) x++;
+      loigud.push([a, x]);
+      while (x < W && !mask[o + x]) x++;
+    }
+    return loigud;
+  });
 }
 
 // B-spline sampling of a grid's cell fields on an s x finer grid of its inner part (sample q of a
@@ -620,91 +657,99 @@ function proovija(G, s) {
     const o = px * 4;
     return cwt[o] * buf[cx[o]] + cwt[o + 1] * buf[cx[o + 1]] + cwt[o + 2] * buf[cx[o + 2]] + cwt[o + 3] * buf[cx[o + 3]];
   };
-  const tyhjaRida = (tyhi, py) => tyhi[ry[py * 4]] && tyhi[ry[py * 4 + 1]] && tyhi[ry[py * 4 + 2]] && tyhi[ry[py * 4 + 3]];
-  return { w, h, rida, proov, tyhjaRida };
+  // the stretches [from, to) of samples to draw on each row, from those of the cells
+  const esimene = new Int32Array(W + 1).fill(w);   // first sample of each cell column
+  for (let px = w - 1; px >= 0; px--) esimene[cx[px * 4 + 1]] = px;
+  for (let x = W - 1; x >= 0; x--) esimene[x] = Math.min(esimene[x], esimene[x + 1]);
+  const loigud = (ala) => {
+    const read = ala.map((l) => l.map(([a, b]) => [esimene[a], esimene[b]]).filter(([a, b]) => b > a));
+    return (py) => read[ry[py * 4 + 1]];
+  };
+  return { w, h, rida, proov, loigud };
 }
 
 // Outlines of the classes as vector lines (crisp at every zoom, drawn by the map): the 0.5 contour
 // of each class field, sampled like the picture on an s x finer grid and traced with marching
 // squares, the pieces joined into polylines. Returns [[class, [[lng, lat], ...]], ...].
-function piirjooned(G, valjad, tyhi, s, ll) {
+function piirjooned(G, valjad, alad, s, ll) {
   const S = proovija(G, s), w = S.w, h = S.h, out = [], buf = new Float32Array(G.laius);
   valjad.forEach((f, k) => {
-    const v = new Float32Array(w * h).fill(-0.5);
-    for (let py = 0; py < h; py++) {
-      if (S.tyhjaRida(tyhi, py)) continue;
-      S.rida(f, py, buf);
-      for (let px = 0; px < w; px++) v[py * w + px] = S.proov(buf, px) - 0.5;
-    }
-    // edge ids: horizontal edge from (x, y) to (x+1, y) = 2 (y w + x), vertical to (x, y+1) = +1
-    const punkt = new Map(), naaber = new Map();
-    const koht = (e) => {
-      if (!punkt.has(e)) {
-        const i = e >> 1, x = i % w, y = (i / w) | 0, a = v[i], b = e & 1 ? v[i + w] : v[i + 1], t = a / (a - b);
-        punkt.set(e, e & 1 ? [x, y + t] : [x + t, y]);
-      }
-      return e;
+    const loigud = S.loigud(alad[k]);
+    // field values of sample rows y and y + 1, -0.5 where nothing is drawn
+    let v = new Float32Array(w), vAla = new Float32Array(w);
+    const loe = (y, rida) => {
+      rida.fill(-0.5);
+      if (!loigud(y).length) return;
+      S.rida(f, y, buf);
+      for (const [a, b] of loigud(y)) for (let x = a; x < b; x++) rida[x] = S.proov(buf, x) - 0.5;
     };
-    const seo = (e1, e2) => {
-      koht(e1); koht(e2);
-      (naaber.get(e1) || naaber.set(e1, []).get(e1)).push(e2);
-      (naaber.get(e2) || naaber.set(e2, []).get(e2)).push(e1);
+    // crossing points, numbered as they are found: place and up to two neighbours (-1 none). The cell
+    // edges of one row of squares are enough to find them again: top, bottom and the verticals
+    const px = [], py = [], n1 = [], n2 = [];
+    let yla = new Int32Array(w).fill(-1), ala = new Int32Array(w).fill(-1);
+    const pyst = new Int32Array(w);
+    const punkt = (x, y) => { px.push(x); py.push(y); n1.push(-1); n2.push(-1); return px.length - 1; };
+    const rohtne = (rida, v, x, y) => {
+      if (rida[x] < 0) { const a = v[x]; rida[x] = punkt(x + a / (a - v[x + 1]), y); }
+      return rida[x];
     };
-    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
-      const i = y * w + x, a = v[i], b = v[i + 1], c = v[i + w + 1], d = v[i + w];
-      const m = (a > 0 ? 8 : 0) | (b > 0 ? 4 : 0) | (c > 0 ? 2 : 0) | (d > 0 ? 1 : 0);
-      if (m === 0 || m === 15) continue;
-      const yl = 2 * i, al = 2 * (i + w), va = 2 * i + 1, pa = 2 * (i + 1) + 1;   // top, bottom, left, right
-      switch (m) {
-        case 1: case 14: seo(va, al); break;
-        case 2: case 13: seo(al, pa); break;
-        case 3: case 12: seo(va, pa); break;
-        case 4: case 11: seo(yl, pa); break;
-        case 6: case 9: seo(yl, al); break;
-        case 7: case 8: seo(yl, va); break;
-        case 5: case 10: {   // saddle: decided by the centre
-          const kesk = (a + b + c + d) / 4 > 0;
-          if ((m === 5) === kesk) { seo(yl, va); seo(al, pa); } else { seo(yl, pa); seo(va, al); }
+    const pystine = (x, y) => {
+      if (pyst[x] < 0) { const a = v[x]; pyst[x] = punkt(x, y + a / (a - vAla[x])); }
+      return pyst[x];
+    };
+    const lisa = (e, n) => { if (n1[e] < 0) n1[e] = n; else n2[e] = n; };
+    const seo = (e1, e2) => { lisa(e1, e2); lisa(e2, e1); };
+    loe(0, vAla);
+    for (let y = 0; y < h - 1; y++) {
+      [v, vAla] = [vAla, v];
+      loe(y + 1, vAla);
+      if (!loigud(y).length) { yla.fill(-1); continue; }
+      ala.fill(-1); pyst.fill(-1);
+      for (const [algus, lopp] of loigud(y)) for (let x = algus; x < Math.min(lopp, w - 1); x++) {
+        const a = v[x], b = v[x + 1], c = vAla[x + 1], d = vAla[x];
+        const m = (a > 0 ? 8 : 0) | (b > 0 ? 4 : 0) | (c > 0 ? 2 : 0) | (d > 0 ? 1 : 0);
+        if (m === 0 || m === 15) continue;
+        const yl = () => rohtne(yla, v, x, y), al = () => rohtne(ala, vAla, x, y + 1), va = () => pystine(x, y), pa = () => pystine(x + 1, y);
+        switch (m) {
+          case 1: case 14: seo(va(), al()); break;
+          case 2: case 13: seo(al(), pa()); break;
+          case 3: case 12: seo(va(), pa()); break;
+          case 4: case 11: seo(yl(), pa()); break;
+          case 6: case 9: seo(yl(), al()); break;
+          case 7: case 8: seo(yl(), va()); break;
+          case 5: case 10: {   // saddle: decided by the centre
+            const kesk = (a + b + c + d) / 4 > 0;
+            if ((m === 5) === kesk) { seo(yl(), va()); seo(al(), pa()); } else { seo(yl(), pa()); seo(va(), al()); }
+          }
         }
       }
+      [yla, ala] = [ala, yla];
     }
     // join the pieces: open lines start at an end, closed rings anywhere
-    const kasutatud = new Set();
+    const kasutatud = new Uint8Array(px.length);
     const kaugusta = (algus) => {
       const rida = [algus];
-      kasutatud.add(algus);
+      kasutatud[algus] = 1;
       for (let eel = -1, praegu = algus; ;) {
-        const j = naaber.get(praegu).find((x) => x !== eel && !kasutatud.has(x));
+        const j = [n1[praegu], n2[praegu]].find((x) => x >= 0 && x !== eel && !kasutatud[x]);
         if (j === undefined) break;
-        rida.push(j); kasutatud.add(j); eel = praegu; praegu = j;
+        rida.push(j); kasutatud[j] = 1; eel = praegu; praegu = j;
       }
-      if (naaber.get(rida.at(-1)).includes(algus) && rida.length > 2) rida.push(algus);
-      return rida.map((e) => { const [x, y] = punkt.get(e); return ll((x + 0.5) / s, (y + 0.5) / s).map((c) => Math.round(c * 1e6) / 1e6); });
+      const lopp = rida.at(-1);
+      if (rida.length > 2 && (n1[lopp] === algus || n2[lopp] === algus)) rida.push(algus);
+      return rida.map((e) => { const c = ll((px[e] + 0.5) / s, (py[e] + 0.5) / s); return [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]; });
     };
-    for (const [e, n] of naaber) if (n.length === 1 && !kasutatud.has(e)) out.push([k, kaugusta(e)]);
-    for (const e of naaber.keys()) if (!kasutatud.has(e)) out.push([k, kaugusta(e)]);
+    for (let e = 0; e < px.length; e++) if (n2[e] < 0 && !kasutatud[e]) out.push([k, kaugusta(e)]);
+    for (let e = 0; e < px.length; e++) if (!kasutatud[e]) out.push([k, kaugusta(e)]);
   });
   return out;
 }
 
-// 3 x 3 maximum of a 0/1 cell field
-function laienda(f, W, H) {
-  const g = new Float32Array(f.length);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (!f[y * W + x]) continue;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const yy = y + dy, xx = x + dx;
-      if (yy >= 0 && yy < H && xx >= 0 && xx < W) g[yy * W + xx] = 1;
-    }
-  }
-  return g;
-}
-
 // separable binomial smoothing of a cell field, SILU_KORDI passes of [1 2 1] / 4
-function silu(f, W, H) {
+function silu(f, W, H, kordi = SILU_KORDI) {
   let a = f, b = new Float32Array(f.length);
   // the edge cells repeat themselves (the same sums as clamping the index)
-  for (let k = 0; k < SILU_KORDI; k++) {
+  for (let k = 0; k < kordi; k++) {
     for (let y = 0; y < H; y++) {
       const o = y * W, e = o + W - 1;
       b[o] = (a[o] + 2 * a[o] + a[Math.min(e, o + 1)]) / 4;
@@ -772,8 +817,17 @@ function ootaPilt(G) {
 
 // shown cells of grid G inside the current map view (a sheet is a slightly rotated rectangle: take
 // the cell range spanned by the view's corners, clipped to the grid)
+// what the column (desktop) or its sheet (phone) covers is not in the view: forest under it must not
+// decide the words, the calendar or the best spots
+function nahtavAla() {
+  const v = document.getElementById("veerg").getBoundingClientRect(), telefon = innerWidth <= 760;
+  const { clientWidth: W, clientHeight: H } = map.getContainer();
+  // an opened sheet covers nearly everything: keep the map part of the closed one
+  const vasak = telefon ? 0 : Math.min(v.right, W - 1), all = telefon ? Math.max(v.top, H * 0.4) : H;
+  return new maplibregl.LngLatBounds(map.unproject([vasak, all]), map.unproject([W, 0]));
+}
 function vaatesRakud(G) {
-  const b = map.getBounds();
+  const b = nahtavAla();
   const nurgad = [b.getNorthWest(), b.getNorthEast(), b.getSouthEast(), b.getSouthWest()].map((c) => G.uv(c.lng, c.lat));
   const x0 = Math.max(0, Math.floor(Math.min(...nurgad.map((c) => c[0])) * G.Wi)), x1 = Math.min(G.Wi - 1, Math.ceil(Math.max(...nurgad.map((c) => c[0])) * G.Wi));
   const y0 = Math.max(0, Math.floor(Math.min(...nurgad.map((c) => c[1])) * G.Hi)), y1 = Math.min(G.Hi - 1, Math.ceil(Math.max(...nurgad.map((c) => c[1])) * G.Hi));
@@ -794,34 +848,45 @@ function parimadKohad(vorgud) {
   const kaugelt = vorgud.some((G) => G.yle);
   const vahe = Math.max(PARIM_VAHE_M, kaugus(b.getNorthWest().toArray(), b.getNorthEast().toArray()) / 8);
   const kandidaadid = [];
-  for (const G of vorgud) for (const i of vaatesRakud(G)) if (G.kl[i] >= 0 && G.kl[i] <= hea) kandidaadid.push({ G, i });
-  kandidaadid.sort((a, c) => a.G.kl[a.i] - c.G.kl[c.i] || c.G.v[c.i] - a.G.v[a.i]);   // best class first
+  // the class of a spot is the one painted there, and its own forest must be at least that good
+  for (const G of vorgud) for (const i of vaatesRakud(G)) {
+    if (G.kl[i] < 0 || G.kl[i] > hea) continue;
+    const kl = G.varvitud ? G.varvitud(i % G.laius, Math.floor(i / G.laius)) : G.kl[i];
+    if (kl >= G.kl[i]) kandidaadid.push({ G, i, kl });
+  }
+  kandidaadid.sort((a, c) => a.kl - c.kl || c.G.v[c.i] - a.G.v[a.i]);   // best class first
   const valitud = [], punktis = {}, ala = vabaAla();
-  for (const r of kandidaadid) {
+  // phones: the zoom and location buttons stand on the map
+  const nupud = innerWidth <= 760 ? document.querySelector(".maplibregl-ctrl-bottom-right .maplibregl-ctrl-group")?.getBoundingClientRect() : null;
+  // first only spots with enough forest of their class around; a view without such also takes specks
+  for (const min of [1, 0]) for (const r of kandidaadid) {
+    if (valitud.length === PARIMAID || (!min && valitud.length)) break;
     const [x, y] = xy(r.G, r.i), lnglat = r.G.lngLat(x + 0.5, y + 0.5);
     // a number under the logo or the panel, or cut by the screen edge, is no use
     const pt = map.project(lnglat);
     if (pt.x < ala.vasak || pt.x > ala.parem || pt.y < ala.ylem || pt.y > ala.all) continue;
+    if (nupud && pt.x > nupud.left - 20 && pt.y > nupud.top - 20) continue;
     if (valitud.some((k) => kaugus(k.lnglat, lnglat) < vahe)) continue;
     const p = r.G.kiht.ilmapunkt[r.i];
     if (kaugelt && (punktis[p] || 0) >= 2) continue;
-    const ha = heaUmber(r.G, x, y, hea);
-    if (ha < MIN_RAKKE * 0.25) continue;
+    const ha = heaUmber(r.G, x, y, r.kl);
+    if (ha < (min ? MIN_HA[r.G.yle ? "yle" : "leht"] : 1)) continue;
     punktis[p] = (punktis[p] || 0) + 1;
-    valitud.push({ parim: r.G.v[r.i], h: hinnang(r), kl: r.G.kl[r.i], ha, lnglat });
-    if (valitud.length === PARIMAID) break;
+    valitud.push({ parim: r.G.v[r.i], h: hinnang(r), kl: r.kl, ha, lnglat });
   }
   return valitud;
 }
 
-// good forest (ha) around an inner cell: within PARIM_YMBER_M on the 50 m grid, the 3 x 3
+// forest of class `hea` or better (ha) around an inner cell: within PARIM_YMBER_M on the 50 m grid, the 3 x 3
 // neighbouring cells (about 800 m square) in the overview
 function heaUmber(G, x, y, hea) {
   const r = G.yle ? 1 : Math.round(PARIM_YMBER_M / G.ruut_m);
   let ha = 0;
   for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
     const xx = x + dx + G.varu, yy = y + dy + G.varu, j = yy * G.laius + xx;
-    if ((G.yle || dx * dx + dy * dy <= r * r) && xx >= 0 && xx < G.laius && yy >= 0 && yy < G.korgus && G.kl[j] >= 0 && G.kl[j] <= hea) ha += haRakk(G, j);
+    if (xx < 0 || xx >= G.laius || yy < 0 || yy >= G.korgus) continue;
+    if (G.yle) ha += G.osa[hea][j] * 0.25;
+    else if (dx * dx + dy * dy <= r * r && G.kl[j] >= 0 && G.kl[j] <= hea) ha += haRakk(G, j);
   }
   return ha;
 }
@@ -868,6 +933,21 @@ function uuendaMarkerid(kohad) {
   });
 }
 
+// towns and well-known places all over Estonia: seen from afar the basemap names only a few big towns
+const LINNAD = [
+  ["Tallinn", 24.75, 59.44], ["Tartu", 26.73, 58.38], ["Narva", 28.19, 59.38], ["Pärnu", 24.50, 58.39], ["Viljandi", 25.59, 58.36],
+  ["Rakvere", 26.36, 59.35], ["Kuressaare", 22.50, 58.25], ["Kärdla", 22.75, 59.00], ["Haapsalu", 23.54, 58.94], ["Paide", 25.56, 58.89],
+  ["Võru", 27.02, 57.83], ["Valga", 26.05, 57.78], ["Põlva", 27.07, 58.06], ["Jõgeva", 26.39, 58.75], ["Rapla", 24.79, 59.01],
+  ["Jõhvi", 27.42, 59.36], ["Paldiski", 24.05, 59.36], ["Keila", 24.41, 59.30], ["Kohila", 24.76, 59.17], ["Märjamaa", 24.43, 58.90],
+  ["Lihula", 23.83, 58.69], ["Virtsu", 23.52, 58.57], ["Orissaare", 23.08, 58.56], ["Kihelkonna", 22.04, 58.36], ["Käina", 22.79, 58.83],
+  ["Kõpu", 22.25, 58.92], ["Loksa", 25.72, 59.58], ["Kuusalu", 25.44, 59.45], ["Aegviidu", 25.61, 59.29], ["Tapa", 25.96, 59.26],
+  ["Võsu", 25.97, 59.58], ["Kunda", 26.52, 59.50], ["Väike-Maarja", 26.25, 59.13], ["Iisaku", 27.31, 59.10], ["Vasknarva", 27.73, 59.00],
+  ["Kauksi", 27.23, 58.99], ["Mustvee", 26.94, 58.85], ["Kallaste", 27.16, 58.66], ["Põltsamaa", 25.97, 58.65], ["Türi", 25.43, 58.81],
+  ["Vändra", 25.04, 58.65], ["Suure-Jaani", 25.47, 58.54], ["Kilingi-Nõmme", 24.96, 58.15], ["Häädemeeste", 24.50, 58.08], ["Abja-Paluoja", 25.35, 58.12],
+  ["Karksi-Nuia", 25.56, 58.10], ["Tõrva", 25.93, 58.00], ["Otepää", 26.50, 58.06], ["Elva", 26.42, 58.22], ["Antsla", 26.54, 57.83],
+  ["Räpina", 27.46, 58.10], ["Värska", 27.64, 57.96], ["Vastseliina", 27.30, 57.73], ["Rõuge", 26.92, 57.73], ["Ruhnu", 23.24, 57.80],
+  ["Kihnu", 23.99, 58.13], ["Vormsi", 23.20, 59.00]];
+
 // where a best spot is, in words a picker can use: from the picker's own position when it is known
 // (location button), else from the nearest town or village on the map; without either, zoomed in,
 // from the middle of the view
@@ -875,6 +955,7 @@ function kusKoht(koht, asulad) {
   if (olek.asukoht) { const s = suundTekst(olek.asukoht, koht); return s === "keskel" ? "sinu juures" : `sinust ${s}`; }
   let parim = null, m = Infinity;
   for (const a of asulad) { const x = kaugus(a.lnglat, koht); if (x < m) { m = x; parim = a; } }
+  for (const [nimi, lng, lat] of LINNAD) { const x = kaugus([lng, lat], koht); if (x < m) { m = x; parim = { nimi, lnglat: [lng, lat] }; } }
   if (parim) { const s = suundTekst(parim.lnglat, koht); return s === "keskel" ? parim.nimi : `${parim.nimi}, ${s}`; }
   return map.getZoom() >= Z_LEHT ? `vaate keskelt ${suundTekst(map.getCenter().toArray(), koht)}` : "";
 }
@@ -883,7 +964,7 @@ function lahedalAsulad() {
   if (!map.getSource("openmaptiles")) return [];
   const out = new Map();
   for (const f of map.querySourceFeatures("openmaptiles", { sourceLayer: "place" })) {
-    const { name, class: liik } = f.properties;
+    const { class: liik } = f.properties, name = f.properties["name:et"] || f.properties["name:latin"] || f.properties.name;
     if (!name || f.geometry.type !== "Point" || !["city", "town", "village"].includes(liik)) continue;
     const [x, y] = f.geometry.coordinates;   // places of Estonia only (inside one of the map's sheets)
     if (!olek.lehed.some(({ bbox: b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3])) continue;
@@ -991,7 +1072,8 @@ function uuendaKokkuvote() {
   for (const G of nahtavadVorgud()) {
     const S = olek.klassid.map((c) => G.kiht["S" + c]), ip = G.kiht.ilmapunkt;
     for (const i of vaatesRakud(G)) {
-      if (G.kl[i] >= 0) ha[G.kl[i]] += haRakk(G, i);
+      if (G.yle) G.osa.forEach((o, c) => (ha[c] += (o[i] - (c ? G.osa[c - 1][i] : 0)) * 0.25));
+      else if (G.kl[i] >= 0) ha[G.kl[i]] += haRakk(G, i);
       const p = ip[i];
       loend[p]++;
       for (let j = 0; j < K; j++) {
@@ -1177,6 +1259,10 @@ function ilmaGraafik(d, p, j) {
   const progAlgus = progI >= 0 && progI <= b ? xs(progI - 0.5) : null;
   const kp = (k) => `${+v.kuupaevad[k].slice(8)}.${v.kuupaevad[k].slice(5, 7)}`;
   const tx = xs(d);
+  // the "tavaline" label on the side of its line where the rain curve is not
+  let ylal = 0;
+  for (let k = a; k < Math.min(a + 8, b); k++) ylal += sum(k) - norm(k);
+  ylal = ylal > 0;
   return `<svg class="g" viewBox="0 0 ${W} ${H}" role="img" aria-label="Viimase ${J.vihm_aken} päeva vihm võrreldes tavalisega: ${Math.round(sum(d))} mm, tavaline ${Math.round(norm(d))} mm">
     ${progAlgus != null ? `<rect x="${progAlgus}" y="2" width="${W - pad - progAlgus}" height="${N[1] - 2}" class="g-prognoosiala"/><text x="${(progAlgus + W - pad) / 2}" y="10" class="g-silt" text-anchor="middle">prognoos</text>` : ""}
     <text x="${pad}" y="${S[0] - 4}" class="g-silt g-tugev">Vihm ${J.vihm_aken} päevaga, mm</text>
@@ -1184,7 +1270,7 @@ function ilmaGraafik(d, p, j) {
     <path d="${tee((k) => yS(norm(k)))}" class="g-ohk" stroke-dasharray="4 3"/>
     <path d="${tee((k) => yS(sum(k)))}" class="g-vesi"/>
     <circle cx="${tx}" cy="${yS(sum(d))}" r="4" class="g-tapp g-tapp-vesi"/>
-    <text x="${pad + 2}" y="${yS(norm(a)) - 4}" class="g-silt g-halo">tavaline ${Math.round(norm(a))}</text>
+    <text x="${pad + 2}" y="${yS(norm(a)) + (ylal ? 10 : -4)}" class="g-silt g-halo">tavaline ${Math.round(norm(a))}</text>
 
     ${vihmaRibad}
     <text x="${pad + 2}" y="${V[0] + 8}" class="g-silt g-halo">vihm päevas, kuni ${Math.round(mmMax)} mm</text>
@@ -1240,8 +1326,10 @@ function graafik(r, d, p, j) {
   const tee = (arr) => arr.map(([x, y], k) => `${k ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   const moot = pts.filter((q) => !q[2]), prog = pts.slice(Math.max(0, moot.length - 1));
   const A = olek.meta.astmed.aeg;
-  const jooned = [[A[0], "väga hea"], [A[1], "hea"]].map(([val, nimi]) =>
-    `<line x1="${pad}" x2="${W - pad}" y1="${ys(val)}" y2="${ys(val)}" class="g-joon"/><text x="${W - pad}" y="${ys(val) + (nimi === "hea" ? 9 : -3)}" class="g-silt g-halo" text-anchor="end">${nimi}</text>`).join("");
+  const jooned = [A[0], A[1]].map((val) =>
+    `<line x1="${pad}" x2="${W - pad}" y1="${ys(val)}" y2="${ys(val)}" class="g-joon"/>`).join("");
+  const jooneSildid = [[A[0], "väga hea"], [A[1], "hea"]].map(([val, nimi]) =>
+    `<text x="${W - pad}" y="${ys(val) + (nimi === "hea" ? 9 : -3)}" class="g-silt g-halo" text-anchor="end">${nimi}</text>`).join("");
   const [tx, ty] = pts[d - a];
   const progAlgus = moot.length < pts.length ? moot.at(-1)[0] : null;
   const kp = (k) => `${+v.kuupaevad[k].slice(8)}.${v.kuupaevad[k].slice(5, 7)}`;
@@ -1250,6 +1338,7 @@ function graafik(r, d, p, j) {
     ${jooned}
     <path d="${tee(moot)}" class="g-tee"/>
     ${prog.length > 1 ? `<path d="${tee(prog)}" class="g-tee g-prognoos"/>` : ""}
+    ${jooneSildid}
     <line x1="${tx}" x2="${tx}" y1="2" y2="${alus}" class="g-tana"/>
     <circle cx="${tx}" cy="${ty}" r="4.5" class="g-tapp"/>
     <text x="${pad}" y="${H - 3}" class="g-silt">${kp(a)}</text>
@@ -1329,8 +1418,14 @@ function aegKosk(d, p, j, aegV) {
 }
 
 async function naitaSelgitust(lnglat) {
-  const r = await leiaRakk(lnglat[0] ?? lnglat.lng, lnglat[1] ?? lnglat.lat);
-  if (!r) return;
+  let r;
+  try { r = await leiaRakk(lnglat[0] ?? lnglat.lng, lnglat[1] ?? lnglat.lat); } catch (e) {
+    console.warn(e);
+    teade("Selle koha andmeid ei saanud laadida. Kontrolli internetiühendust.");
+    return;
+  }
+  // a click always gets an answer: also where the map has nothing to say
+  if (!r) { teade("Selle koha metsa kohta andmeid pole."); return; }
   const p = r.G.kiht.ilmapunkt[r.i], d = olek.paev, A = olek.meta.astmed;
   const tana = olek.reziim === "tana";
   // headline: the same numbers the map colour comes from (100 m neighbourhood)
@@ -1884,8 +1979,17 @@ async function alusta() {
   olek.reziim = aadress?.reziim || (hooaegVaba(paev) ? "koht" : "tana");
   valiKuupaev(paev);
 }
+// place names of the basemap in Estonian where OpenStreetMap has them ("Peipsi järv", "Pihkva"),
+// otherwise the local name in Latin letters
+function eestiNimed() {
+  const nimi = ["coalesce", ["get", "name:et"], ["get", "name:latin"], ["get", "name_en"], ["get", "name"]];
+  for (const l of map.getStyle().layers) {
+    if (l.type === "symbol" && JSON.stringify(l.layout?.["text-field"] ?? "").includes("name:latin")) map.setLayoutProperty(l.id, "text-field", nimi);
+  }
+}
 map.once("style.load", () => {
   stiilKaes = true;
+  eestiNimed();
   lisaAluskaardid();
   if (olek.varuAlus) {
     valiAluskaart("kaart");
@@ -1899,6 +2003,14 @@ map.once("style.load", () => {
 });
 
 // small note over the map while data loads (null hides it)
+// a short message that goes away by itself
+let teateTaimer;
+function teade(tekst) {
+  laadimine(tekst);
+  clearTimeout(teateTaimer);
+  const el = document.getElementById("laadimine");
+  teateTaimer = setTimeout(() => { if (el.textContent === tekst) laadimine(null); }, 3500);
+}
 function laadimine(tekst, uuesti = false) {
   const el = document.getElementById("laadimine");
   el.hidden = !tekst;
@@ -1934,17 +2046,20 @@ function kuuKalender(kuu = olek.kalendriKuu) {
   const A = olek.meta.astmed.aeg;
   const valitudNadal = kp[olek.paev].slice(0, 7) === kuu ? Math.floor((esimene + +kp[olek.paev].slice(8) - 1) / 7) : -1;
   const lahtrid = [];
-  for (let i = 0; i < esimene; i++) lahtrid.push(`<span class="${valitudNadal === 0 ? "see-nadal" : ""}"></span>`);
-  for (let p = 1; p <= paevi; p++) {
-    const d = `${kuu}-${String(p).padStart(2, "0")}`, i = kp.indexOf(d);
-    const nadal = Math.floor((esimene + p - 1) / 7) === valitudNadal ? "see-nadal" : "";
+  // whole weeks, with the days of the neighbouring months: at the turn of a month the forecast (and
+  // on phones, which show one week, the coming days) would otherwise be out of sight
+  const lopp = Math.ceil((esimene + paevi) / 7) * 7 - esimene;
+  for (let n = 1 - esimene; n <= lopp; n++) {
+    const kuupaev = new Date(a, m - 1, n), p = kuupaev.getDate(), muu = kuupaev.getMonth() !== m - 1;
+    const d = `${kuupaev.getFullYear()}-${String(kuupaev.getMonth() + 1).padStart(2, "0")}-${String(p).padStart(2, "0")}`, i = kp.indexOf(d);
+    const nadal = Math.floor((esimene + n - 1) / 7) === valitudNadal ? "see-nadal" : "";
     if (i < 0) { lahtrid.push(`<span class="tuhi ${nadal}">${p}</span>`); continue; }
     const x = vaateAeg(i), s = x == null ? -1 : aste(x, A), tase = s < 0 ? 0 : A.length - s;
     const prog = v.paeva_allikas[i] === "prognoos";
-    const cls = [i === olek.paev && tana ? "aktiivne" : "", d === v.tana ? "tana" : "", prog ? "prognoos" : "", ebakindel(i) ? "ebakindel" : "", nadal].filter(Boolean).join(" ");
+    const cls = [i === olek.paev && tana ? "aktiivne" : "", d === v.tana ? "tana" : "", prog ? "prognoos" : "", ebakindel(i) ? "ebakindel" : "", muu ? "muu-kuu" : "", nadal].filter(Boolean).join(" ");
     const sona = s < 0 ? "seeni vähe või pole" : `seeneaeg ${ASTE_AEG[s]}`;
     lahtrid.push(`<button type="button" data-i="${i}" class="${cls}" aria-pressed="${i === olek.paev && tana}" `
-      + `aria-label="${p}. ${KUU_PIKK[m - 1]}${d === v.tana ? ", täna" : prog ? ", prognoos" : ""}: ${sona}">${p}<i class="tase t${tase}"></i></button>`);
+      + `aria-label="${p}. ${KUU_PIKK[kuupaev.getMonth()]}${d === v.tana ? ", täna" : prog ? ", prognoos" : ""}: ${sona}">${p}<i class="tase t${tase}"></i></button>`);
   }
   const el = document.getElementById("kuukalender");
   el.innerHTML = `<div class="kk-pea"><button type="button" class="ring-vaike" data-kuu="${kuud[k - 1] || ""}" aria-label="Eelmine kuu"${k > 0 ? "" : " disabled"}><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -2022,4 +2137,14 @@ document.addEventListener("keydown", (e) => {
     const i = olek.paev + (e.key === "ArrowRight" ? 1 : -1);
     if (i >= 0 && i < olek.vilj.kuupaevad.length) { e.preventDefault(); valiKuupaev(i); }
   }
+});
+
+// offline: what has been opened once also opens in a forest without signal (sw.js)
+if ("serviceWorker" in navigator && location.protocol !== "file:") addEventListener("load", async () => {
+  try {
+    await navigator.serviceWorker.register("sw.js");
+    const sw = (await navigator.serviceWorker.ready).active;
+    // the files of this first visit were loaded before the worker was there: let it fetch them too
+    if (!navigator.serviceWorker.controller) setTimeout(() => sw.postMessage({ salvesta: [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name)] }), 4000);
+  } catch (e) { console.warn(e); }
 });

@@ -192,6 +192,23 @@ Mudeli parameetrid (sobivuskõverad, kaalud) on `skriptid/parameetrid.py`. Sobiv
 - `ilm.bin` uus väli `kylm` (leht töötab ka ilma selleta); koha kaardil on rida "Külm" ainult siis, kui see hinnet muudab.
 - Tulemus 29.12.2026: 98 % ilmapunktidest seeneaeg ≥ 0,15, keskmiselt 0,24, ehk kaardil ainult parimad metsad.
 
+## Lehe parandused 31.12.2026
+
+- **Levita metsas:** `leht/sw.js` (service worker): võrk alati enne, koopia vastab ainult siis, kui võrk ei vasta või viivitab üle 5 s; aluskaardi ruudud koopiast kohe. Hoiab kuni 400 lehe faili ja 800 aluskaardi faili. Töötab nende kohtade kohta, mida on varem vaadatud. `manifest.webmanifest` + `ikoon-*.png`: lehe saab telefoni avakuvale lisada.
+- **Jagamine:** Open Graphi sildid ja `jaga.png` (1200 × 630, avaleht `?kaader=40` pealt).
+- Kalender näitab terveid nädalaid koos naaberkuude päevadega – telefonis oli kuu viimasel nädalal prognoos peidus.
+- Kokkuvõte, kalendri ribad ja parimad kohad arvestavad ainult nähtavat kaardiosa (`nahtavAla`), mitte veeru või telefoni lehe alla jäävat. Telefonis ei panda numbrit suuminuppude alla.
+- Klõps kohas, kus andmeid pole, annab lühikese teate (`teade`). Koha kaugus ka lähimast linnast loendis `LINNAD`, sest kaugelt nimetab aluskaart ainult suuri linnu.
+- Font ka kaardil oma serverist, mitte Google Fontsist.
+
+## Visuaali ülevaatus 1.1.2027
+
+- **Kaugvaade (alla suumi 11) värvib nüüd nii palju maad, kui seda klassi päriselt on.** Varem värvis üks hea 50 m ruut kogu oma 260 m ruudu ja naabrid: Põlva ümbruses oli 12.9.2026 värvitud 79 % maast, tegelik osa 10 %; kogu Eesti 25 % vs 3,9 %. Nüüd on igal klassil väli "osa maast selles klassis või paremas" (`G.osa`), see silutakse ja lõigatakse tasemel, kus värvitud pind = päris hektarid kogu Eestis (`koonda`, `YLE_LIIALDUS` 1 / 1,05 / 1,15 suumi järgi). Asendab `YLE_OSA`, `KOOND_OSA` ja `laienda` reeglid. Tihedates metsades värvib kaugvaade endiselt veidi rohkem (Kõrvemaa 13–17 % vs 12 %), hajusates vähem.
+- "Parimad kohad": number seisab ainult värvitud alal (`G.varvitud`) ja seal, kus sama klassi metsa on ümbruses piisavalt (`MIN_HA`), üksik ruut ei kõlba.
+- Värv ei ulatu enam piirjoonest välja; suumist 15 joonistatakse 8× tihedamalt.
+- Joonistamisel jäetakse tühjad kohad vahele (`joonistatav`, lõigud rea kaupa), pilt sama: päeva vahetus suumil 10 u 0,52 s (enne ülevaatust 0,72 s).
+- Aluskaardi nimed eesti keeles (`eestiNimed`: `name:et`, siis ladina tähtedega kohalik nimi).
+
 ## Järgmised sammud
 
 1. Arenduskeskkond: Git, Python (soovitatavalt `uv`), geopaketid (GDAL/rasterio, geopandas, pyproj, numpy, scipy), Node (lehe jaoks). Avalik GitHubi repo.
